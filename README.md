@@ -8,16 +8,16 @@
 
 ## 安装与更新
 
-本包为 **v0.1.10**，面向 .NET Standard 2.0，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) SDK 4.6.1 构建。
+本包为 **v0.1.13**，面向 .NET Standard 2.0，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) SDK 4.6.1 构建。
 
 **Windows 安装步骤**
 
 1. 完全退出游戏，确认已安装 CesiumLoader。
-2. 使用 `ReplayByCodeMod-0.1.10.zip` 安装包。可在[项目发布页](https://github.com/Nqxall/ReplayByCodeMod/releases)查看已发布版本。带 `-source` 的压缩包供开发者使用。
+2. 使用 `ReplayByCodeMod-0.1.13.zip` 安装包。可在[项目发布页](https://github.com/Nqxall/ReplayByCodeMod/releases)查看已发布版本。带 `-source` 的压缩包供开发者使用。
 3. 解压后把整个 `ReplayByCodeMod` 文件夹放进游戏目录下的 `AstralParty_ModLoader\mods\`。升级时保留已有的 `data` 目录和自定义 `config.json`，覆盖其他同名文件。
 4. 重启游戏。在大厅按 **R**，或点击个人信息页顶部的 **回放功能增强  R**。
 
-**Android 触屏适配** 需要能加载此模组的安卓游戏客户端和 CesiumLoader。安装包是模组 ZIP，按所用加载器的方式导入。打开个人信息页，点顶部的 **回放功能增强** → **粘贴** → **打开回放**。面板不会主动弹出软键盘，点输入框可手动填写，右上角可关闭。触屏流程已做模拟测试，尚未在 Android 设备上验证加载和剪贴板行为。
+**Android 触屏适配** 需要能加载此模组的安卓游戏客户端和 CesiumLoader。安装包是模组 ZIP，按所用加载器的方式导入。打开个人信息页，点顶部加大的 **回放功能增强** → **粘贴** → **打开回放**。面板不会主动弹出软键盘，点输入框可手动填写，右上角可关闭。触屏流程已做模拟测试，尚未在 Android 设备上验证加载和剪贴板行为。
 
 从旧版「对局码回放」升级时，模组 ID 仍是 `ReplayByCodeMod`。原有收藏、备注和备份都能继续用，无需重命名文件夹。
 
@@ -31,7 +31,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.dll
 AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 ```
 
-在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.1.10 已就绪`，可以确认加载的版本。
+在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.1.13 已就绪`，可以确认加载的版本。
 
 </details>
 
@@ -49,7 +49,8 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 
 - **粘贴** 只填入对局码，保留开头的零，不会自动发起下载或播放。请复制一串纯数字，前后空白会自动去掉。内容无效或读取失败时保留原输入。
 - 默认快捷键 **R** 在大厅和个人信息页生效。聊天或填备注时输入字母 R 不会唤起面板。
-- **Esc** 关闭面板。已确认的下载和备份可在同一场景继续完成。切换场景、停用或卸载模组会清理待处理请求，建议等到备份完成再离开大厅。
+- **点击面板外的暗色区域** 即可关闭回放面板。也可以点右上角的关闭按钮，电脑端还可按 **Esc**。未提交的备注不会自动保存。
+- 已确认的下载和备份可在同一场景继续完成。切换场景、停用或卸载模组会清理待处理请求，建议等到备份完成再离开大厅。
 - 如果正在组队、匹配、房间或对局中，请先回到大厅。
 
 ## 设置

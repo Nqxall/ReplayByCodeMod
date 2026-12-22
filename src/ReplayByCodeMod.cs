@@ -14,7 +14,7 @@ using UnityEngine.SceneManagement;
 using Account = UI.AccountInfoWindow;
 using LoadResult = System.ValueTuple<byte[], GameLogic.ReplayLogic.ReplayLoadStatus>;
 
-[assembly: ModManifest("回放功能增强", "0.1.10", "Nyxal",
+[assembly: ModManifest("回放功能增强", "0.1.13", "Nyxal",
     "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。",
     Permissions = ModPermission.ReadGameState |
                   ModPermission.Input | ModPermission.UI | ModPermission.FileSystem,
@@ -42,7 +42,7 @@ namespace ReplayByCodeMod
     public sealed partial class ReplayController : ModBase
     {
         public override string Name { get { return "回放功能增强"; } }
-        public override string Version { get { return "0.1.10"; } }
+        public override string Version { get { return "0.1.13"; } }
         public override string Author { get { return "Nyxal"; } }
         public override string Description { get { return "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。"; } }
 
@@ -82,9 +82,9 @@ namespace ReplayByCodeMod
                 catch (Exception) { return false; }
             }
         }
-        private string LauncherText
+        private string LauncherText(bool touch)
         {
-            get { return TouchMode || openKey == KeyCode.None ? Name : Name + "  " + openKey; }
+            return touch || openKey == KeyCode.None ? Name : Name + "  " + openKey;
         }
 
         public override void OnInitialize()
@@ -113,7 +113,7 @@ namespace ReplayByCodeMod
                 {
                     openKey = key;
                     guiRequested = wasHeld = false;
-                    if (launcherTitle != null && !launcherTitle.isDisposed) launcherTitle.text = LauncherText;
+                    if (launcherTitle != null && !launcherTitle.isDisposed) launcherTitle.text = LauncherText(TouchMode);
                 }
                 int size = Math.Max(1, Math.Min(4, cfg.GetInt("PageSize", 4)));
                 if (PageSize != size)
@@ -738,15 +738,17 @@ namespace ReplayByCodeMod
             if (content == null) return;
             if (launcher == null)
             {
-                launcher = Button(content, 0, 0, 218, LauncherText, 0x66E0C3, 0x102E34,
-                                  OnLauncherClicked, out launcherTitle, 48, 20);
+                bool touch = TouchMode;
+                launcher = Button(content, 0, touch ? 26 : 14, touch ? 244 : 218, LauncherText(touch),
+                                  0x66E0C3, 0x102E34, OnLauncherClicked, out launcherTitle,
+                                  touch ? 60 : 48, touch ? 22 : 20);
                 launcher.name = "ReplayByCodeLauncher";
                 launcher.sortingOrder = 100;
                 launcher.touchable = content.touchableChildes;
             }
             float width = content.width > 0f ? content.width : GRoot.inst.width;
             float x = Math.Max(0f, (width - launcher.width) * 0.5f);
-            if (launcher.x != x || launcher.y != 14f) launcher.SetXY(x, 14f);
+            if (launcher.x != x) launcher.SetXY(x, launcher.y);
         }
 
         private void CheckEntry(bool key)
@@ -856,8 +858,12 @@ namespace ReplayByCodeMod
             panel.name = "ReplayByCodeEditor";
             panel.opaque = true;
             panel.sortingOrder = 200;
+            // The opaque form sits above this sibling. Its clicks cannot bubble
+            // through the backdrop, even when the form is scaled or replaced.
             backdrop = new GGraph();
-            backdrop.touchable = false;
+            backdrop.name = "ReplayByCodeBackdrop";
+            backdrop.touchable = true;
+            backdrop.onClick.Add(OnBackdropClick);
             panel.AddChild(backdrop);
             host.AddChild(panel);
             pageIndex = 0;
@@ -890,6 +896,14 @@ namespace ReplayByCodeMod
         private void QueuePlay()
         {
             if (phase == Phase.Idle && !dismiss && menuAction == null && play != null) submit = true;
+        }
+
+        private void OnBackdropClick(EventContext evt)
+        {
+            // Consume the click before the profile sees it. The update loop
+            // releases the overlay only after the click has finished dispatching.
+            evt.StopPropagation();
+            if (enabled && !disposed && CanInteract()) QueueClose();
         }
 
         private void QueueClose() { dismiss = true; }
@@ -958,6 +972,7 @@ namespace ReplayByCodeMod
             menuAction = null;
             refreshList = null;
             saved = null;
+            if (backdrop != null && !backdrop.isDisposed) backdrop.onClick.Remove(OnBackdropClick);
             backdrop = null;
             hint = playText = entryPrompt = null;
             play = null;

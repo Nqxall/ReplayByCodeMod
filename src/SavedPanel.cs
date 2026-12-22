@@ -45,13 +45,10 @@ namespace ReplayByCodeMod
             Shape(pane, 2, 2, 648, height - 4, 22, 0x182540);
             Shape(pane, 32, 30, 7, 27, 3, 0x66E0C3);
             Label(pane, 53, 17, 440, 53, title, 30, 0xFFFFFF, false, true);
-            if (TouchMode)
-            {
-                GTextField closeText;
-                Button(pane, 496, 17, 124, "关闭", 0x334766, 0xEDF4FF,
-                       QueueClose, out closeText, 50, 20).name = "TouchClose";
-            }
-            else Label(pane, 470, 21, 150, 44, "Esc  关闭", 19, 0xB0C4E6, true, false);
+            // Keep Close outside the menu so it stays available during a download.
+            GTextField closeText;
+            Button(pane, 496, 17, 124, TouchMode ? "关闭" : "Esc  关闭", 0x334766, 0xEDF4FF,
+                   QueueClose, out closeText, 50, 20).name = "Close";
             LayoutEditor();
         }
 
@@ -114,8 +111,9 @@ namespace ReplayByCodeMod
                    delegate { QueueMenu(PasteCode); }, out label, 60, 22).name = "PasteCode";
             Button(menu, 316, 20, 146, "本地回放", 0x314E70, 0xAAFFEC,
                    delegate { QueueMenu(BrowseLocal); }, out label, 44, 19).name = "BrowseLocal";
-            var save = Button(menu, 184, 190, 170, "保存对局码", 0xFFCA56, 0x312407,
-                          delegate { QueueMenu(SaveInput); }, out label, 52, 21);
+            const int actionWidth = (588 - 12) / 2;
+            var save = Button(menu, 32, 190, actionWidth, "保存对局码", 0xFFCA56, 0x312407,
+                              delegate { QueueMenu(SaveInput); }, out label, 52, 21);
             save.name = "SaveInput";
             if (saved == null) { save.touchable = false; save.alpha = 0.5f; }
             Shape(menu, 32, 264, 588, 2, 1, 0x354A70);
@@ -144,8 +142,8 @@ namespace ReplayByCodeMod
                 for (int i = first; i < Math.Min(count, first + PageSize); i++)
                     SavedRow(i - first, saved.Code(i), saved.Note(i));
             }
-            Button(pane, 32, 190, 140, "关闭", 0x334766, 0xEDF4FF, QueueClose, out label, 52, 21).name = "Close";
-            play = Button(pane, 366, 190, 254, "打开回放", 0x66E0C3, 0x102E34, QueuePlay, out playText, 52, 22);
+            play = Button(pane, 32 + actionWidth + 12, 190, actionWidth, "打开回放", 0x66E0C3, 0x102E34,
+                          QueuePlay, out playText, 52, 22);
             play.name = "OpenReplay";
             if (focus) FocusInput();
         }

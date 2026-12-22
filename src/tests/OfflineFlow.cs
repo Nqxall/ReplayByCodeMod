@@ -147,7 +147,13 @@ namespace FairyGUI {
     public enum VertAlignType { Middle }
     public enum AutoSizeType { None }
     public delegate void EventCallback0();
-    public class Events { public EventCallback0 action; public void Add(EventCallback0 cb) { action+=cb; } }
+    public class Events {
+        public EventCallback0 action;
+        public EventCallback1 listener;
+        public void Add(EventCallback0 cb) { action+=cb; }
+        public void Add(EventCallback1 cb) { listener+=cb; }
+        public void Remove(EventCallback1 cb) { listener-=cb; }
+    }
     public delegate void EventCallback1(EventContext ctx);
     public class InputEvent { public bool ctrlOrCmd,alt,shift; public UnityEngine.KeyCode keyCode; }
     public class EventContext {
@@ -407,6 +413,35 @@ namespace ReplayByCodeMod.Tests {
         static GComponent Named(string name)=>Find(Form(),name);
         static void Click(string name){var button=Named(name);if(button==null)throw new System.Exception("missing "+name);button.onClick.action();c.OnUpdate();}
         static GComponent Launcher()=>profile.contentPane.children.Find(k=>k.name=="ReplayByCodeLauncher");
+        // Exercise actual overlay order and transforms. Only the top hit and
+        // its ancestors receive the click, until a handler stops propagation.
+        static GComponent Hit(GComponent node,float x,float y){
+            if(node.isDisposed || !node.visible || !node.touchable)return null;
+            for(int i=node.children.Count-1;i>=0;--i){
+                var child=node.children[i];
+                var found=Hit(child,(x-child.x)/child.scaleX,(y-child.y)/child.scaleY);
+                if(found!=null)return found;
+            }
+            return (node.opaque || node is GGraph || node is GTextInput) &&
+                x>=0 && y>=0 && x<node.width && y<node.height ? node : null;
+        }
+        static EventContext DispatchClick(GComponent hit){
+            var evt=new EventContext();
+            for(var node=hit;node!=null && !evt.stopped;node=node.parent){
+                node.onClick.listener?.Invoke(evt);
+                node.onClick.action?.Invoke();
+            }
+            return evt;
+        }
+        static void ClickOutside(float x=5,float y=5){
+            var overlay=Editor();
+            var shade=Hit(overlay.parent,x,y);
+            Verify(shade!=null && shade.name=="ReplayByCodeBackdrop" && shade.parent==overlay,"only the overlay intercepts the outside tap");
+            var evt=DispatchClick(shade);
+            Verify(evt.stopped && Editor()==overlay && !overlay.isDisposed,"stop bubbling before deferred close");
+            c.OnUpdate();
+            Verify(Editor()==null && overlay.isDisposed && shade.onClick.listener==null,"outside click closes and detaches listener");
+        }
         static int ModChildren()=>profile.contentPane.children.FindAll(k=>k.name!=null && k.name.StartsWith("ReplayByCode")).Count;
         static UI.SystemTipsWindow NativeCopyCases(UI.UIAccountInfo_Com_FightInfo detail) {
             var tips=new UI.SystemTipsWindow{sortingOrder=12000};
@@ -735,12 +770,35 @@ namespace ReplayByCodeMod.Tests {
             ClickCancel();Frames();
             ReplayLoader.finish=new Finish();TestFiles.Contents=previous;
         }
+        static void VerifyHeaderClose(bool touch) {
+            var form=Form();
+            var close=Named("Close");
+            Verify(close!=null && close.parent==form && close.x+close.width==form.width-32 &&
+                close.y>=0 && close.y+close.height<=78 && close.onClick.action!=null &&
+                close.touchable && close.displayedAlpha>0,"active close button in top right");
+            Verify(close.children.Exists(o=>o is GTextField caption && caption.text==(touch ? "关闭" : "Esc  关闭")),
+                "desktop shows the Escape hint, touch has a plain caption");
+            Verify(form.children.FindAll(o=>o.children.Exists(k=>k is GTextField t &&
+                (t.text=="关闭" || t.text=="Esc  关闭"))).Count==1 && Named("TouchClose")==null,
+                "one close button per form");
+        }
+        static void VerifyMainButtons(bool touch) {
+            VerifyHeaderClose(touch);
+            var save=Named("SaveInput");
+            var open=Named("OpenReplay");
+            var browse=Named("BrowseLocal");
+            Verify(browse.x+browse.width<Named("Close").x,"local browser and close do not overlap");
+            Verify(save.x==32 && save.width==open.width && save.y==open.y && save.height==open.height &&
+                open.x==save.x+save.width+12 && open.x+open.width==Form().width-32,
+                "save and open are the two equal-width actions across the entire row");
+        }
         static void EntryCases() {
             var r=GameLogicManager.inst.replay;
             int before=r.requests, shows=r.shows;
             string prior=TestFiles.Contents;
             TestFiles.Contents=null;
             GuiR();
+            VerifyMainButtons(false);
             Verify(GTextInput.last.focused && Named("EntryPrompt").visible && !Named("EntryPrompt").touchable,
                 "empty field keeps prompt on desktop focus");
             Verify(UnityEngine.TextEditor.reads==0,"opening forms never reads clipboard");
@@ -759,6 +817,7 @@ namespace ReplayByCodeMod.Tests {
             UnityEngine.TextEditor.blocked=true;Click("PasteCode");UnityEngine.TextEditor.blocked=false;
             Verify(GTextInput.last.text==number && r.requests==before && r.shows==shows,"paste failure and no auto-play");
             Click("SaveInput");
+            VerifyHeaderClose(false);
             var box=GTextInput.last;
             var tip=(GTextField)Named("EntryPrompt");
             Verify(box.focused && tip.visible && tip.text.Contains("输入备注") && tip.text.Contains("回放1") && !tip.touchable,
@@ -774,20 +833,86 @@ namespace ReplayByCodeMod.Tests {
             Verify(((GTextField)Named("EntryPrompt")).text.Contains("回放2"),"preview next available name");
             GTextInput.last.text="   ";Click("CodeOnly");
             Verify(Bookmarks.Open().Note(0)=="回放2","second blank note saved");
-            ClickCancel();Frames();
+            VerifyMainButtons(false);
+            Click("BrowseLocal");VerifyHeaderClose(false);
+            Click("Close");Frames();Verify(Editor()==null && profile.isShowing,"desktop click closes local browser and keeps profile");
+            GuiR();VerifyMainButtons(false);
+            Verify(Stage.inst.onKeyDown.Fire(KeyCode.Escape),"Escape still works with clickable header");
+            c.OnUpdate();Verify(Editor()==null && profile.isShowing,"Escape only closes the editor");
+            TestFiles.Contents=null;
             UnityEngine.Application.isMobilePlatform=true;
             Launcher().onClick.action();c.OnUpdate();
-            Verify(!GTextInput.last.focused && Named("TouchClose")!=null && Named("EntryPrompt").visible,
+            VerifyMainButtons(true);
+            Verify(!GTextInput.last.focused && Named("EntryPrompt").visible,
                 "touch launcher opens without requesting keyboard");
+            Click("BrowseLocal");VerifyHeaderClose(true);
+            Click("BackLocal");VerifyMainButtons(true);
             UnityEngine.TextEditor.sample="786512";Click("PasteCode");
             Verify(!GTextInput.last.focused && GTextInput.last.text=="786512","touch paste without keyboard");
             Click("SaveInput");
+            VerifyHeaderClose(true);
             Verify(!GTextInput.last.focused && Named("EntryPrompt").visible,"touch note prompt");
             GTextInput.last.text="终局逆转";Click("CodeOnly");
+            VerifyMainButtons(true);
             Verify(Bookmarks.Open().Note(0)=="终局逆转" && r.requests==before && r.shows==shows,"touch custom note and no auto-load");
-            Click("TouchClose");Frames();Verify(Editor()==null,"close without keyboard");
+            Click("Close");Frames();Verify(Editor()==null && profile.isShowing,"touch close leaves profile open");
             UnityEngine.Application.isMobilePlatform=false;
+            Stage.touchScreen=true;
+            Launcher().onClick.action();c.OnUpdate();VerifyMainButtons(true);
+            Click("Close");Stage.touchScreen=false;Frames();
+            Launcher().onClick.action();c.OnUpdate();VerifyMainButtons(false);
+            Click("Close");Frames();Verify(Editor()==null && profile.isShowing,"desktop close leaves profile open");
             TestFiles.Contents=prior;
+        }
+        static void BackdropCases() {
+            var r=GameLogicManager.inst.replay;
+            int requests=r.requests, shows=r.shows;
+            string prior=TestFiles.Contents;
+            foreach(bool mobile in new[]{false,true}){
+                profile.HideImmediately();Frames();
+                Application.isMobilePlatform=mobile;
+                profile.Show();Frames();
+                var entry=Launcher();
+                var title=(GTextField)entry.children[1];
+                Verify(entry.width==(mobile?244:218) && entry.height==(mobile?60:48) &&
+                    entry.y==(mobile?26:14) && title.textFormat.size==(mobile?22:20),"launcher geometry and type size");
+                Verify(entry.x+entry.width/2==profile.width/2 && entry.opaque && entry.touchable,"centered hit area");
+                float x=entry.x+entry.width-4, y=entry.y+entry.height-4;
+                var hit=Hit(profile.contentPane,x,y);
+                Verify(hit==entry,"right bottom of the launcher responds");
+                DispatchClick(hit);c.OnUpdate();
+                var editor=Editor();
+                Verify(editor!=null,"clicking entry opens and keeps editor");
+                var form=Form();
+                var blank=Hit(editor,form.x+20,form.y+20);
+                Verify(blank==form,"inner margin is protected by the form");
+                DispatchClick(blank);Frames();Verify(Editor()==editor,"inside blank click does not dismiss");
+                var field=Hit(editor,form.x+80,form.y+105);
+                Verify(field==GTextInput.last,"input above backdrop");
+                DispatchClick(field);Frames();Verify(Editor()==editor,"input does not dismiss");
+                var cover=new UI.BaseWindow{modal=true,sortingOrder=10000};
+                cover.Show();DispatchClick(Hit(editor,5,5));Frames();
+                Verify(Editor()==editor && Top()==cover,"a covering modal owns input");
+                cover.HideImmediately();
+                ClickOutside(x,y);Frames();
+                Verify(profile.isShowing && Editor()==null && Launcher()==entry,"tap over launcher never reopens or closes profile");
+                profile.SetSize(502,410);Frames();
+                Verify(Launcher()==entry && entry.x+entry.width/2==251 && entry.y==(mobile?26:14),"launcher survives resize");
+                entry.onClick.action();c.OnUpdate();Click("BrowseLocal");
+                form=Form();
+                Verify(form.scaleX<1 && Hit(Editor(),form.x+4,form.y+4)==form,"scaled local form protects inside margin");
+                ClickOutside(497,405);
+                profile.SetSize(1920,1080);Frames();
+                entry.onClick.action();c.OnUpdate();
+                GTextInput.last.text="88776655";Click("SaveInput");GTextInput.last.text="未保存";
+                ClickOutside();
+                Verify(TestFiles.Contents==prior && r.requests==requests && r.shows==shows,"dismiss never saves or starts playback");
+            }
+            Application.isMobilePlatform=false;
+            profile.HideImmediately();Frames();
+            var home=new UI.HomePanel();UI.UIManager.inst.currentPanel=home;GuiR();
+            ClickOutside();Verify(home.opened && Top()==null,"outside close from lobby");
+            UI.UIManager.inst.currentPanel=null;profile.Show();Frames();
         }
         static void LegacyHintCases() {
             var r=GameLogicManager.inst.replay; int before=r.requests, shows=r.shows;
@@ -859,7 +984,8 @@ namespace ReplayByCodeMod.Tests {
                 ReplayLoader.finish=new Finish{ReplayId=code};
                 GTextInput.last.text=code;Click("SaveInput");Click("CommitNote");
                 var block=new UI.BaseWindow{modal=true,sortingOrder=19000};
-                if(code=="301" || code=="302" || code=="304")ClickCancel();
+                if(code=="301")ClickOutside();
+                if(code=="302" || code=="304")ClickCancel();
                 if(code=="302"){GuiR();Verify(Editor()!=null && !GTextInput.last.editable,"reopen backup progress");}
                 if(code=="303")block.Show();
                 if(code=="304")r.fetch.status.fault=true;
@@ -1060,7 +1186,8 @@ namespace ReplayByCodeMod.Tests {
             g.match.InTeam=true;Enter();Verify(r.requests==0,"team");g.match.InTeam=false;
             r.Session.IsReplay=true;Enter();Verify(r.requests==0,"replay");r.Session.IsReplay=false;
             Enter(" 123 ");Enter();Verify(r.requests==1 && !r.save && r.last=="123" && !GTextInput.last.editable,"no duplicate, temp");
-            ClickCancel();Verify(Top()==profile && Editor()==null,"close in progress");
+            VerifyHeaderClose(false);
+            ClickOutside();Verify(Top()==profile && Editor()==null,"outside close in progress");
             r.fetch.status.IsCompleted=true;c.OnUpdate();Verify(r.fetch.status.consumed && r.shows==0,"discard late result");
             Press();panel=Editor();r.cached=true;Enter();Verify(r.requests==1 && GTextInput.last.editable,"inconsistent cache does not fetch or delete");
             r.cached=false;
@@ -1117,6 +1244,7 @@ namespace ReplayByCodeMod.Tests {
             ArchiveAndLegacyCases();
             ReleaseCases();
             EntryCases();
+            BackdropCases();
             LegacyHintCases();
             LifecycleAndMigrationCases();
             GuiR();
