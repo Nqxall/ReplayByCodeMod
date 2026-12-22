@@ -1,0 +1,829 @@
+// Offline substitutes for exercising ReplayController. Never included by build.ps1.
+namespace UnityEngine {
+    public struct Vector2 {
+        public float x,y;
+        public Vector2(float a,float b){x=a;y=b;}
+    }
+    public static class Time { public static float unscaledTime; }
+    public class TextEditor {
+        public string text {get;set;}
+        public bool multiline;
+        public static string sample;
+        public static int reads;
+        public static bool blocked;
+        public bool Paste(){
+            ++reads;
+            if(blocked)throw new System.Exception("unavailable");
+            text=sample;
+            return !string.IsNullOrEmpty(text);
+        }
+    }
+    public static class GUIUtility {
+        public static int writes;
+        public static bool broken;
+        public static string value;
+        public static string systemCopyBuffer { set {
+            if(broken)throw new System.Exception();
+            writes++; GUIUtility.value=value;
+        }}
+    }
+    public struct Color { public Color(float r,float g,float b,float a){} }
+    public enum KeyCode { F6, Escape, R, LeftShift, RightShift, LeftControl, RightControl, LeftAlt, RightAlt }
+    public static class PlayerPrefs {
+        public static string value;
+        public static bool broken;
+        public static string GetString(string key,string fallback)=>value??fallback;
+        public static void SetString(string key,string data){value=data;}
+        public static void Save(){ if(broken)throw new System.Exception(); }
+    }
+    public static class Application {
+        public static bool isFocused = true;
+        public static bool isMobilePlatform;
+        public static string persistentDataPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(),"ReplayByCodeTest-"+System.Guid.NewGuid().ToString("N"));
+    }
+}
+namespace CesiumLoader.SDK.Inputs {
+    public static class InputService {
+        public static bool pressed,broken,ctrl;
+        public static bool IsKeyHeld(UnityEngine.KeyCode k) { if (broken) throw new System.NotSupportedException(); return k==UnityEngine.KeyCode.R ? pressed : k==UnityEngine.KeyCode.LeftControl && ctrl; }
+    }
+}
+namespace CesiumLoader.SDK.Manifests {
+    public class ModManifestAttribute:System.Attribute {
+        public ModPermission Permissions; public ModPlatform Platforms; public string SdkVersion;
+        public ModManifestAttribute(string a,string b,string c,string d){}
+    }
+    public enum ModPermission { ReadGameState=1, GameActions=2, Input=64, UI=128, FileSystem=256 }
+    public enum ModPlatform { Windows=1,Android=2 }
+}
+namespace CesiumLoader.SDK.Mods {
+    public class ModBase {
+        public static void Run(ModBase c){}
+        public virtual void OnInitialize(){} public virtual void OnUpdate(){} public virtual void OnUnload(){}
+        public virtual string Name=>""; public virtual string Version=>""; public virtual string Author=>""; public virtual string Description=>"";
+        public class Logger { public void Info(string a){} public void Warn(string a){} }
+        public Logger Log = new Logger();
+    }
+}
+namespace Cysharp.Threading.Tasks {
+    public class UniTask<T> {
+        public class Awaiter {
+            public T value;
+            public bool IsCompleted, fault, consumed;
+            public T GetResult() {
+                if(consumed || !IsCompleted) throw new System.InvalidOperationException();
+                consumed = true;
+                if (fault) throw new System.Exception();
+                return value;
+            }
+        }
+        public Awaiter status = new Awaiter();
+        public Awaiter GetAwaiter()=>status;
+    }
+}
+namespace FairyGUI {
+    public enum AlignType { Center,Left }
+    public enum VertAlignType { Middle }
+    public enum AutoSizeType { None }
+    public delegate void EventCallback0();
+    public class Events { public EventCallback0 action; public void Add(EventCallback0 cb) { action+=cb; } }
+    public delegate void EventCallback1(EventContext ctx);
+    public class InputEvent { public bool ctrlOrCmd,alt,shift; public UnityEngine.KeyCode keyCode; }
+    public class EventContext {
+        public InputEvent inputEvent=new InputEvent();
+        public bool stopped;
+        public void StopPropagation(){stopped=true;}
+    }
+    public class KeyEvents {
+        public EventCallback1 handler;
+        public void AddCapture(EventCallback1 cb){handler+=cb;}
+        public void RemoveCapture(EventCallback1 cb){handler-=cb;}
+        public bool Fire(UnityEngine.KeyCode key=UnityEngine.KeyCode.R,bool ctrl=false){
+            var evt=new EventContext{inputEvent = new InputEvent{keyCode=key,ctrlOrCmd=ctrl}};
+            handler?.Invoke(evt);
+            return evt.stopped;
+        }
+    }
+    public class TextField { public string text; }
+    public class InputTextField { public TextField textField=new TextField(); }
+    public class Stage {
+        public static bool touchScreen;
+        public object focus;
+        public static Stage inst=new Stage();
+        public KeyEvents onKeyDown=new KeyEvents();
+        public bool isDisposed;
+    }
+    public class Controller { public int selectedIndex; }
+    public class GObject {
+        public float width=1920,height=1080,x,y;
+        public GComponent parent;
+        public UnityEngine.Vector2 TransformPoint(UnityEngine.Vector2 p, GObject dest){
+            for (var cur=this;cur!=null && cur!=dest;cur=cur.parent){p.x+=cur.x;p.y+=cur.y;}
+            return p;
+        }
+    }
+    public class GComponent : GObject {
+        public bool opaque,touchable=true,visible=true,isDisposed,grayed;
+        public string name;
+        public int sortingOrder;
+        public float alpha=1f;
+        public Events onClick=new Events();
+        public System.Collections.Generic.List<GComponent> children = new System.Collections.Generic.List<GComponent>();
+        public virtual bool onStage => parent!=null && parent.onStage;
+        public void AddChild(GComponent c){
+            c.RemoveFromParent();
+            int i=children.FindIndex(other=>other.sortingOrder>c.sortingOrder);
+            children.Insert(i<0?children.Count:i,c);
+            c.parent=this;
+        }
+        public void RemoveFromParent(){parent?.children.Remove(this);parent=null;}
+        public void Dispose(){isDisposed=true;foreach(var c in children)c.Dispose();}
+        public float scaleX=1f,scaleY=1f;
+        public void SetScale(float x,float y){scaleX=x;scaleY=y;}
+        public void SetSize(float w,float h){width=w;height=h;} public void SetXY(float a,float b){x=a;y=b;}
+    }
+    public class Window : GComponent {
+        public bool modal,isShowing;
+        public override bool onStage => isShowing;
+        public GComponent contentPane;
+        public void Center(bool b) {}
+        public void Show(){
+            isShowing=true;
+            var stack=GRoot.inst.stack;
+            int i=stack.FindIndex(w=>w.sortingOrder>sortingOrder);
+            stack.Insert(i<0?stack.Count:i,this);
+        }
+        public void HideImmediately(){isShowing=false;GRoot.inst.stack.Remove(this);}
+    }
+    public class GRoot : GComponent {
+        public static GRoot inst=new GRoot();
+        public GObject focus;
+        public System.Collections.Generic.List<Window> stack=new System.Collections.Generic.List<Window>();
+        public int numChildren=>stack.Count;
+        public Window GetChildAt(int i)=>stack[i];
+        public Window GetTopWindow()=>stack.Count==0 ? null : stack[stack.Count-1];
+    }
+    public class GGraph:GComponent { public void DrawRect(float w,float h,int border,UnityEngine.Color c,UnityEngine.Color bg){SetSize(w,h);} public void DrawRoundRect(float w,float h,UnityEngine.Color c,float[] r){} }
+    public class TextFormat { public int size;public bool bold;public UnityEngine.Color color; }
+    public class GTextField:GComponent {
+        public TextFormat textFormat=new TextFormat();
+        public UnityEngine.Color color; public string text;
+        public AlignType align; public VertAlignType verticalAlign; public AutoSizeType autoSize; public bool singleLine;
+    }
+    public class GTextInput:GTextField {
+        public static GTextInput last;
+        public GTextInput(){last=this;}
+        public bool editable=true,SubmitOnEnter;
+        public InputTextField inputTextField=new InputTextField();
+        public string promptText;public int maxLength;public Events onSubmit=new Events(),onChanged=new Events();
+        public bool focused;
+        public void RequestFocus(){focused=onStage;}
+    }
+}
+namespace UI {
+    public class UIAccountInfoWindow:FairyGUI.GComponent {
+        public UIAccountInfo_Com_Main com_Main=new UIAccountInfo_Com_Main();
+        public UIAccountInfoWindow(){AddChild(com_Main);}
+    }
+    public class UIAccountInfo_Com_Main:FairyGUI.GComponent {
+        public FairyGUI.Controller showFight=new FairyGUI.Controller();
+        public FairyGUI.GComponent list_FightData=new FairyGUI.GComponent();
+        public UIAccountInfo_Com_FightInfo com_Fight=new UIAccountInfo_Com_FightInfo();
+        public UIAccountInfo_Com_Main(){ AddChild(com_Fight);AddChild(list_FightData); }
+    }
+    public class UIAccountInfo_Com_FightInfo:FairyGUI.GComponent {
+        public FairyGUI.GTextField txt_Time=new FairyGUI.GTextField();
+        public FairyGUI.GTextField txt_ReplayId=new FairyGUI.GTextField();
+        public FairyGUI.GComponent btn_ReplayPlay=new FairyGUI.GComponent{visible=false};
+        public FairyGUI.GComponent btn_CopyReplayId=new FairyGUI.GComponent{visible=false};
+        public UIAccountInfo_Com_FightInfo(){
+            AddChild(txt_Time); AddChild(txt_ReplayId);AddChild(btn_ReplayPlay);AddChild(btn_CopyReplayId);
+            SetXY(80,142);SetSize(384,586);
+            btn_ReplayPlay.SetXY(200,595);btn_ReplayPlay.SetSize(174,62);
+            txt_Time.SetXY(4,540);txt_Time.SetSize(376,39);
+            txt_ReplayId.SetXY(0,0);txt_ReplayId.SetSize(312,66);
+        }
+    }
+    public class BaseWindow:FairyGUI.Window {}
+    // ShowTips clears the message controller after its delay, but keeps
+    // the cached BaseWindow in GRoot with visible and touchable still set.
+    public class SystemTipsWindow:BaseWindow {
+        public bool messageVisible;
+        public void ShowNotice(){if(!isShowing) Show();messageVisible=true;}
+        public void ExpireNotice(){messageVisible=false;}
+    }
+    public interface IBasePanel {bool IsOpen();}
+    public class UIHomePanel:FairyGUI.GComponent {public override bool onStage=>true;}
+    public class HomePanel:IBasePanel {public bool opened=true;public bool IsOpen()=>opened;public UIHomePanel UIObject=new UIHomePanel();}
+    public class UIManager {public static UIManager inst=new UIManager();public IBasePanel currentPanel;}
+    public class AccountInfoWindow:BaseWindow {public AccountInfoWindow(){sortingOrder=300;} public void QuitInfoWindow(){HideImmediately();} }
+}
+namespace Core {
+    public class GameSettings { public static string APP_VERSION="3.3.0",RES_VERSION="2.0.0"; }
+}
+namespace GameLogic.Replay {
+    public class Finish { public string ReplayId="123", Version="3.3.0-2.0.0"; }
+    public static class ReplayLoader {
+        public static Finish finish=new Finish();
+        public static bool broken,missing;
+        public static byte[] original;
+        public static byte[] LoadFromLocalFile(string path)=>original=System.IO.File.ReadAllBytes(path);
+        public static System.ValueTuple<Finish,object> TryParseReplaySettlementOnly(byte[] data){
+            if(data[0]==51)throw new System.FormatException();
+            return (data[0]==52 ? new Finish {ReplayId="999999"} : finish,missing || data[0]==53 ? null : new object());
+        }
+        public class PackageData {
+            public System.Collections.Generic.List<int> Frames=new System.Collections.Generic.List<int>{1};
+            public System.Collections.Generic.List<int> TurnNodes=new System.Collections.Generic.List<int>{1};
+        }
+        public class Decoded {
+            public bool Success;
+            public Finish GameFinish;
+            public PackageData Package=new PackageData();
+        }
+        public static Decoded LoadServerPackStream(byte[] bytes)=>new Decoded { Success=!broken && bytes[0]!=54,GameFinish=finish };
+    }
+}
+namespace GameLogic {
+    using Cysharp.Threading.Tasks;
+    public class Room { public bool IsInRoom; }
+    public class SessionData { public bool IsReplay,IsPlaying,IsPaused;public object CurrentPackage; }
+    public class Match {
+        public bool InTeam; public int MatchStatus;
+        public Match matchData=>this;
+        public bool CheckOperateForMatch()=>!InTeam;
+    }
+    public class GameLogicManager {
+        public static GameLogicManager inst=new GameLogicManager();
+        public Match match=new Match(); public Room room=new Room(); public ReplayLogic replay=new ReplayLogic();
+    }
+    public class ReplayLogic {
+        public enum ReplayLoadStatus { Success,DownloadFailed,ReadFailed,SaveLimitReached }
+        public bool cached,save;
+        public int requests,shows;
+        public string last;
+        public SessionData Session=new SessionData();
+        public int exits;
+        public void ExitReplay(){exits++; Session.CurrentPackage=null;}
+        public UniTask<(byte[],ReplayLoadStatus)> fetch;
+        public UniTask<bool> opening;
+        public bool IsReplayCached(string id)=>cached;
+        public UniTask<(byte[],ReplayLoadStatus)> TryLoadReplayFile(string code,bool needSave) {
+            last=code; save=needSave; requests++;
+            fetch=new UniTask<(byte[],ReplayLoadStatus)>();
+            fetch.status.value=(new byte[]{1},ReplayLoadStatus.Success);
+            return fetch;
+        }
+        public byte[] lastShown;
+        public UniTask<bool> ShowReplayResultAsync(byte[] bytes) {
+            lastShown=bytes;
+            shows++; Session.CurrentPackage=new object();return opening=new UniTask<bool>();
+        }
+    }
+}
+
+namespace ReplayByCodeMod.Tests {
+    using FairyGUI;
+    using GameLogic;
+    using GameLogic.Replay;
+    using CesiumLoader.SDK.Inputs;
+    public static class Flow {
+        static int checks;
+        static ReplayController c;
+        static void Verify(bool x, string step){if(!x) throw new System.Exception(step);checks++;}
+        static void Press(){ InputService.pressed=true; c.OnUpdate(); InputService.pressed=false; c.OnUpdate(); }
+        static UI.AccountInfoWindow profile;
+        static GComponent Editor(){
+            GComponent host=profile.isShowing ? (GComponent)profile : (UI.UIManager.inst.currentPanel as UI.HomePanel)?.UIObject;
+            return host?.children.Find(child=>child.name=="ReplayByCodeEditor");
+        }
+        static GComponent Form()=>Editor().children.Find(child=>child.name=="ReplayByCodeForm");
+        static void ClickCancel(){ Click(Named("CancelNote")!=null ? "CancelNote" : Named("CancelLegacy")!=null ? "CancelLegacy" : "Close"); }
+        static void GuiR(){Stage.inst.onKeyDown.Fire();c.OnUpdate();}
+        static void Frames(int count=8){for(int i=0;i<count;i++)c.OnUpdate();}
+        static void Enter(string text="123"){GTextInput.last.text=text;GTextInput.last.onSubmit.action();c.OnUpdate();}
+        static Window Top()=>GRoot.inst.GetTopWindow();
+        static GComponent Actions()=>profile.children.Find(k=>k.name=="ReplayByCodeActions");
+        static GComponent Find(GComponent p,string name){
+            if(p.name==name)return p;
+            foreach(var child in p.children){var match=Find(child,name);if(match!=null)return match;}
+            return null;
+        }
+        static GComponent Named(string name)=>Find(Form(),name);
+        static void Click(string name){var button=Named(name);if(button==null)throw new System.Exception("missing "+name);button.onClick.action();c.OnUpdate();}
+        static GComponent Launcher()=>profile.children.Find(k=>k.name=="ReplayByCodeLauncher");
+        static UI.SystemTipsWindow NativeCopyCases(UI.UIAccountInfo_Com_FightInfo detail) {
+            var tips=new UI.SystemTipsWindow{sortingOrder=12000};
+            var native=detail.btn_CopyReplayId;
+            native.visible=true;
+            native.onClick.Add(tips.ShowNotice);
+            var initial=Launcher();
+            var actions=Actions();
+            native.onClick.action();Frames();
+            Verify(Top()==tips && tips.messageVisible && tips.touchable,"native copy displays a notification above the profile");
+            tips.ExpireNotice();Frames(3600);
+            Verify(Top()==tips && !tips.messageVisible && tips.isShowing && tips.onStage && tips.visible && tips.touchable,"persistent notification layer is untouched");
+            Verify(initial!=null && initial==Launcher() && actions!=null && actions==Actions(),"native copy must not remove profile launcher or detail actions");
+            GuiR();Verify(Editor()!=null && Editor().parent==profile,"R after notification expires");
+            native.onClick.action();Frames();
+            Verify(Stage.inst.onKeyDown.Fire(UnityEngine.KeyCode.Escape),"editor accepts Escape during a second notification");
+            c.OnUpdate();Verify(Editor()==null,"closed only editor");
+            tips.ExpireNotice();
+            profile.HideImmediately();Frames();
+            UI.UIManager.inst.currentPanel=new UI.HomePanel();
+            GuiR();Verify(Editor()!=null && Editor().onStage,"lobby R under persistent notification");
+            ClickCancel();UI.UIManager.inst.currentPanel=null;
+            profile.Show();Frames();
+            Verify(Top()==tips && Launcher()!=null && Actions()!=null,"reopening profile with cached notification layer");
+            Launcher().onClick.action();Frames();
+            Verify(Editor()!=null && Editor().parent==profile,"launcher works after reopening profile");
+            ClickCancel();
+            var real=new UI.BaseWindow{sortingOrder=9000,modal=true};
+            real.Show();Frames();GuiR();
+            Verify(Top()==tips && Editor()==null,"real modal below notification still blocks");
+            real.modal=false;Frames();GuiR();
+            Verify(Editor()==null,"interactive game window below notification still blocks");
+            real.HideImmediately();Frames();
+            tips.modal=true;GuiR();Verify(Editor()==null,"never skip a modal window");
+            tips.modal=false;Frames();
+            Verify(Launcher()!=null && Actions()!=null,"restore entry when true blockers leave");
+            native.visible=false;
+            return tips;
+        }
+        static void RecordCases() {
+            var g=GameLogicManager.inst;
+            var r=g.replay;
+            var ui=new UI.UIAccountInfoWindow();
+            var main=ui.com_Main;
+            var detail=main.com_Fight;
+            var id=detail.txt_ReplayId;
+            string idA="9007199254740993",idB="0012345678901234";
+            id.text=idA;
+            profile.contentPane=ui;
+            profile.AddChild(ui);
+            Frames(); Verify(Actions()==null,"closed fight card hides actions");
+            main.showFight.selectedIndex=1;
+            detail.visible=false;Frames();Verify(Actions()==null,"no hidden card");
+            detail.visible=true;id.visible=false;Frames();Verify(Actions()==null,"no hidden code");
+            id.visible=true;id.text="";Frames();Verify(Actions()==null,"no empty code");
+            id.text="1#2";Frames();Verify(Actions()==null,"no malformed code");
+            id.text=idA;detail.btn_ReplayPlay.visible=true;Frames();
+            Verify(Actions()!=null && Actions().children.Count==1 && Actions().children[0].name=="SaveReplayCode","only local save on native panel");
+            Verify(Actions().y>=detail.y+detail.btn_ReplayPlay.y+detail.btn_ReplayPlay.height && detail.btn_ReplayPlay.visible,"no overlap or change to native actions");
+            var tips=NativeCopyCases(detail);
+            Actions().children[0].onClick.action();Frames();Verify(Editor()!=null && Named("CommitNote")!=null,"save own code");
+            ClickCancel();Frames();Verify(Editor()==null && UnityEngine.PlayerPrefs.value==null,"cancel from card returns to profile");
+            detail.btn_ReplayPlay.visible=false;Frames();
+            var bar=Actions(); Verify(bar!=null && bar.children.Count==3 && bar.parent==profile,"three profile actions");
+            Verify(bar.y>detail.y+detail.txt_Time.y+detail.txt_Time.height && bar.x>=0 && bar.x+bar.width<=profile.width,"below time, no overlap");
+            var copy=bar.children[0];var watch=bar.children[2];
+            Verify(copy.name=="CopyReplayCode" && watch.name=="WatchReplayCode","action order");
+            int baseline=r.requests;
+            Verify(bar.children[1].name=="SaveReplayCode","profile save");
+            bar.children[1].onClick.action();id.text=idB;Frames();
+            Verify(Editor()==null && UnityEngine.PlayerPrefs.value==null,"never save stale card");
+            id.text=idA;Frames();bar=Actions();copy=bar.children[0];
+            bar.children[1].onClick.action();Frames();
+            Verify(GTextInput.last.focused && GTextInput.last.maxLength==40,"card opens remark field");
+            GTextInput.last.text="  侦探翻盘  ";Click("CodeOnly");Frames();
+            Verify(Named("SavedWatch0")!=null && Named("SavedWatch1")==null && r.requests==baseline,"save sends no replay request");
+            Verify(((GTextField)Named("SavedWatch0").children[1]).text=="侦探翻盘" && ((GTextField)Named("SavedWatch0").children[2]).text==idA,"note and exact id in list");
+            ClickCancel();Frames();
+            copy.onClick.action();Frames();
+            Verify(UnityEngine.GUIUtility.writes==1 && UnityEngine.GUIUtility.value==idA && r.requests==baseline && Editor()==null,"copy exact; no load");
+            Verify(((GTextField)copy.children[1]).text=="已复制","copy feedback");
+            UnityEngine.Time.unscaledTime+=2f;Frames();Verify(((GTextField)copy.children[1]).text=="复制对局码","clear feedback");
+            copy.onClick.action();id.text=idB;Frames();Verify(UnityEngine.GUIUtility.writes==1,"cancel stale copy");
+            Actions().children[0].onClick.action();Frames();
+            Verify(UnityEngine.GUIUtility.value==idB && UnityEngine.GUIUtility.writes==2,"new visible code including leading zeros");
+            Actions().children[2].onClick.action();main.list_FightData.touchable=false;Frames();
+            Verify(Actions()==null && r.requests==baseline,"no stale watch during selection");
+            main.list_FightData.touchable=true;Frames();
+            Actions().children[2].onClick.action();id.text=idA;Frames();Verify(r.requests==baseline,"no stale watch after ID switch");
+            var overlay=new UI.BaseWindow{modal=true,sortingOrder=8000};
+            Actions().children[0].onClick.action();overlay.Show();Frames();Verify(UnityEngine.GUIUtility.writes==2,"ignore a covered click");
+            overlay.HideImmediately();Frames();
+            UnityEngine.GUIUtility.broken=true;Actions().children[0].onClick.action();Frames();
+            Verify(Editor()!=null && GTextInput.last.text==idA && r.requests==baseline,"manual fallback when clipboard fails");
+            UnityEngine.GUIUtility.broken=false;ClickCancel();Frames();
+            g.room.IsInRoom=true;Actions().children[2].onClick.action();Frames();
+            Verify(r.requests==baseline && Editor()!=null,"watch retains room guard");g.room.IsInRoom=false;ClickCancel();Frames();
+            int before=r.shows;
+            r.cached=false;
+            watch=Actions().children[2];
+            watch.onClick.action();watch.onClick.action();c.OnUpdate();
+            Verify(r.requests==baseline+1 && r.last==idA && !r.save && !GTextInput.last.editable && UnityEngine.GUIUtility.writes==2,"direct watch once, no copy or second confirmation");
+            r.fetch.status.IsCompleted=true;c.OnUpdate();Verify(r.shows==before && GTextInput.last.editable,"reject mismatch on direct path");
+            ClickCancel();Frames();
+            ReplayLoader.finish.ReplayId=idA;
+            ReplayLoader.finish.Version="3.3.0-1.0.0";
+            Actions().children[2].onClick.action();Frames();r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(r.shows==before && Named("TryLegacy")!=null,"old direct path asks");Click("CancelLegacy");ClickCancel();Frames();
+            ReplayLoader.finish.Version="3.3.0-2.0.0";
+            r.cached=false;Actions().children[2].onClick.action();Frames();r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(r.shows==before+1 && !r.save && r.last==idA,"native direct handoff for selected code");
+            r.opening.status.value=r.opening.status.IsCompleted=true;c.OnUpdate();Frames();
+            Verify(!profile.isShowing && Actions()==null,"actions removed with profile");
+            profile.Show();Frames();Verify(Actions()!=null,"reopen profile");
+            main.showFight.selectedIndex=0;Frames();Verify(Actions()==null,"hide on card close");
+            ui.RemoveFromParent();profile.contentPane=null;
+            Verify(Top()==tips && tips.touchable && tips.isShowing,"watch and save leave native notifications intact");
+            tips.HideImmediately();
+            ReplayLoader.finish=new Finish();
+        }
+        static void ArchiveAndLegacyCases() {
+            var game=GameLogicManager.inst;
+            var r=game.replay;
+            string previous=UnityEngine.PlayerPrefs.value;
+            UnityEngine.PlayerPrefs.value=null;
+            int before=r.requests, shown=r.shows;
+            r.cached=false;
+            ReplayLoader.finish=new Finish {ReplayId="123",Version="3.3.0-1.0.0"};
+            GuiR();Click("BrowseLocal");
+            Verify(Named("BackLocal")!=null && Named("SavedWatch0")==null,"empty local list");
+            Click("BackLocal");
+            GTextInput.last.text="123";Click("SaveInput");
+            GTextInput.last.text="旧资源";Click("CodeOnly");
+            Verify(r.requests==before && new Bookmarks().Find("123")==0,"code only does not download");
+            Click("SavedEdit0");Click("CommitNote");
+            Verify(r.requests==before+1 && r.save && r.last=="123","explicit native save flag");
+            r.fetch.status.value=(null,ReplayLogic.ReplayLoadStatus.DownloadFailed);
+            r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(new Bookmarks().Note(0)=="旧资源" && r.shows==shown && Named("SavedEdit0")!=null,"keep note on download failure");
+            Click("SavedEdit0");Click("CommitNote");
+            r.fetch.status.value=(null,ReplayLogic.ReplayLoadStatus.SaveLimitReached);
+            r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(!LocalReplays.Archived("123"),"honor native save limit");
+            Click("SavedEdit0");Click("CommitNote");
+            ReplayLoader.finish.ReplayId="124";r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(!LocalReplays.Archived("123"),"wrong ID never archived");
+            ReplayLoader.finish.ReplayId="123";
+            Click("SavedEdit0");Click("CommitNote");
+            r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(r.requests==before+4 && r.shows==shown && LocalReplays.Archived("123"),"save independent backup without entering playback");
+            Click("SavedEdit0");Click("CommitNote");
+            Verify(r.requests==before+4,"no duplicate local download");
+            Verify(!LocalReplays.WriteNew("123",new byte[]{2}) && LocalReplays.Read("123")[0]==1,"no overwrite");
+            bool bad=false;
+            try{LocalReplays.Read("../1");}catch(ArgumentException){bad=true;}
+            Verify(bad,"archive validates code");
+            ReplayLoader.broken=true;
+            Click("SavedWatch0");
+            Verify(Named("TryLegacy")==null && r.shows==shown && GTextInput.last.editable,"incompatible stream blocked before trial");
+            ReplayLoader.broken=false;
+            ReplayLoader.missing=true;
+            Click("SavedWatch0");
+            Verify(Named("TryLegacy")==null && r.shows==shown,"old replay requires snapshot");
+            ReplayLoader.missing=false;
+            Click("SavedWatch0");
+            Verify(Named("TryLegacy")!=null && r.shows==shown,"cross version always asks before playback");
+            Click("CancelLegacy");
+            Verify(GTextInput.last.text=="123" && r.shows==shown,"back from confirmation, no trial");
+            ReplayLoader.finish.Version="3.2.1-1.0.0";
+            Enter();game.room.IsInRoom=true;Click("TryLegacy");game.room.IsInRoom=false;
+            Verify(r.shows==shown && GTextInput.last.editable,"room guard checked again");
+            Click("BrowseLocal");Click("SavedWatch0");
+            var overlay=new UI.BaseWindow{modal=true,sortingOrder=17000};overlay.Show();Click("TryLegacy");
+            Verify(r.shows==shown,"modal covers confirmation");overlay.HideImmediately();
+            Click("TryLegacy");Frames();
+            Verify(r.shows==shown+1 && ReferenceEquals(ReplayLoader.original,r.lastShown) && r.lastShown[0]==1 && r.requests==before+4,"original bytes passed once without redownload");
+            r.opening.status.value=r.opening.status.IsCompleted=true;c.OnUpdate();Frames();
+            profile.Show();Frames();GuiR();
+            string root=System.IO.Path.Combine(UnityEngine.Application.persistentDataPath,"Temp","Replay");
+            foreach(string name in new[]{"128","127","126","125","123","invalid"}){
+                var dir=System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root,name)).FullName;
+                System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir,name),new byte[]{8,9});
+            }
+            Verify(LocalReplays.ListCodes().Count==5,"deduplicate native and archived ID and ignore nonnumeric");
+            Click("BrowseLocal");Click("NextLocal");Verify(Named("SavedWatch1")==null,"local paging");
+            Click("PrevLocal");ReplayLoader.finish.ReplayId="128";
+            Click("SavedWatch0");Verify(Named("TryLegacy")!=null && ReplayLoader.original[0]==8,"read native cache directly");
+            Click("CancelLegacy");Verify(Named("BackLocal")!=null,"return to local originals");
+            Click("SavedEdit0");Click("CommitNote");
+            Verify(LocalReplays.Archived("128") && LocalReplays.Read("128")[1]==9 && r.requests==before+4,"back up original native file offline");
+            Verify(System.IO.File.ReadAllBytes(System.IO.Path.Combine(root,"128","128"))[0]==8,"native source untouched");
+            Click("SavedEdit0");Click("DeleteNote");Click("DeleteNote");
+            Verify(LocalReplays.Archived("128") && new Bookmarks().Find("128")==-1,"removing note preserves file");
+            int exits=r.exits;
+            Enter("128");Click("TryLegacy");r.opening.status.fault=r.opening.status.IsCompleted=true;c.OnUpdate();
+            Verify(r.exits==exits+1 && Editor()!=null,"restore panel on native opening exception");
+            Enter("128");Click("TryLegacy");r.Session.CurrentPackage=new object();
+            r.opening.status.fault=r.opening.status.IsCompleted=true;c.OnUpdate();
+            Verify(r.exits==exits+1 && Editor()!=null,"do not clear another session");
+            ClickCancel();Frames();
+            ReplayLoader.finish=new Finish();UnityEngine.PlayerPrefs.value=previous;
+        }
+        static void EntryCases() {
+            var r=GameLogicManager.inst.replay;
+            int before=r.requests, shows=r.shows;
+            string prior=UnityEngine.PlayerPrefs.value;
+            UnityEngine.PlayerPrefs.value=null;
+            GuiR();
+            Verify(GTextInput.last.focused && Named("EntryPrompt").visible && !Named("EntryPrompt").touchable,
+                "empty field keeps prompt on desktop focus");
+            Verify(UnityEngine.TextEditor.reads==0,"opening forms never reads clipboard");
+            var block=new UI.BaseWindow{modal=true,sortingOrder=19000};
+            block.Show();Click("PasteCode");block.HideImmediately();Frames();
+            Verify(UnityEngine.TextEditor.reads==0,"no clipboard access under modal");
+            const string number="0012345678901234";
+            UnityEngine.TextEditor.sample=" \t"+number+"\n";
+            Click("PasteCode");
+            Verify(GTextInput.last.text==number && !Named("EntryPrompt").visible && UnityEngine.TextEditor.reads==1,
+                "paste exactly once and preserve leading zeros");
+            foreach(string sample in new[]{"","abc","45\n67","1.2e3",new string('9',33)}) {
+                UnityEngine.TextEditor.sample=sample;Click("PasteCode");
+                Verify(GTextInput.last.text==number,"invalid paste does not replace input");
+            }
+            UnityEngine.TextEditor.blocked=true;Click("PasteCode");UnityEngine.TextEditor.blocked=false;
+            Verify(GTextInput.last.text==number && r.requests==before && r.shows==shows,"paste failure and no auto-play");
+            Click("SaveInput");
+            var box=GTextInput.last;
+            var tip=(GTextField)Named("EntryPrompt");
+            Verify(box.focused && tip.visible && tip.text.Contains("输入备注") && tip.text.Contains("回放1") && !tip.touchable,
+                "note remains empty with preview on focus");
+            box.text="测试";box.onChanged.action();Verify(!tip.visible,"note hides placeholder on edit");
+            box.text="";box.onChanged.action();Verify(tip.visible,"clearing restores prompt");
+            box.inputTextField.textField.text="bei";Frames();
+            Verify(!tip.visible,"no overlapping IME composition");
+            box.inputTextField.textField.text="";Frames();Verify(tip.visible,"prompt after IME cancel");
+            Click("CodeOnly");
+            Verify(new Bookmarks().Note(0)=="回放1","first empty note saved");
+            GTextInput.last.text="786511";Click("SaveInput");
+            Verify(((GTextField)Named("EntryPrompt")).text.Contains("回放2"),"preview next available name");
+            GTextInput.last.text="   ";Click("CodeOnly");
+            Verify(new Bookmarks().Note(0)=="回放2","second blank note saved");
+            ClickCancel();Frames();
+            UnityEngine.Application.isMobilePlatform=true;
+            Launcher().onClick.action();c.OnUpdate();
+            Verify(!GTextInput.last.focused && Named("TouchClose")!=null && Named("EntryPrompt").visible,
+                "touch launcher opens without requesting keyboard");
+            UnityEngine.TextEditor.sample="786512";Click("PasteCode");
+            Verify(!GTextInput.last.focused && GTextInput.last.text=="786512","touch paste without keyboard");
+            Click("SaveInput");
+            Verify(!GTextInput.last.focused && Named("EntryPrompt").visible,"touch note prompt");
+            GTextInput.last.text="终局逆转";Click("CodeOnly");
+            Verify(new Bookmarks().Note(0)=="终局逆转" && r.requests==before && r.shows==shows,"touch custom note and no auto-load");
+            Click("TouchClose");Frames();Verify(Editor()==null,"close without keyboard");
+            UnityEngine.Application.isMobilePlatform=false;
+            UnityEngine.PlayerPrefs.value=prior;
+        }
+        static void LegacyHintCases() {
+            var r=GameLogicManager.inst.replay; int before=r.requests, shows=r.shows;
+            r.cached=false;
+            var ui=new UI.UIAccountInfoWindow(); profile.contentPane=ui;profile.AddChild(ui);
+            var main=ui.com_Main;var detail=main.com_Fight;var native=detail.btn_ReplayPlay;
+            main.showFight.selectedIndex=1;native.visible=true;native.touchable=false;
+            detail.txt_ReplayId.text="877661";Frames();
+            Verify(Actions()!=null && Find(Actions(),"LegacyReplayHint")==null,"disabled without graying is not old");
+            native.grayed=true;Frames();
+            var bar=Actions();var link=Find(bar,"LegacyReplayHint");var save=Find(bar,"SaveReplayCode");
+            Verify(link!=null && save!=null && bar.y>=detail.y+native.y+native.height &&
+                link.y+link.height<=save.y && bar.y+bar.height<=profile.height,"old hint below play and above save");
+            profile.SetSize(1920,888);Frames();
+            bar=Actions();link=Find(bar,"LegacyReplayHint");save=Find(bar,"SaveReplayCode");
+            Verify(save.x+save.width<=link.x && bar.y>=detail.y+native.y+native.height &&
+                bar.y+bar.height<=profile.height,"old hint compact layout");
+            profile.SetSize(1920,1080);Frames();
+            Find(Actions(),"LegacyReplayHint").onClick.action();native.grayed=false;Frames();
+            Verify(Editor()==null && r.requests==before && Find(Actions(),"LegacyReplayHint")==null,
+                "same card becomes current before handling tap");
+            native.grayed=true;Frames();Find(Actions(),"LegacyReplayHint").onClick.action();
+            detail.txt_ReplayId.text="877662";Frames();
+            Verify(Editor()==null && r.requests==before,"switching records cancels stale hint click");
+            ReplayLoader.finish=new Finish {ReplayId="877662",Version="3.3.0-1.0.0"};
+            Find(Actions(),"LegacyReplayHint").onClick.action();c.OnUpdate();
+            Verify(r.last=="877662" && r.requests==before+1 && native.grayed && !native.touchable,
+                "hint uses current code without changing native button");
+            r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(Named("TryLegacy")!=null && r.shows==shows,"old hint preserves confirmation");
+            Click("CancelLegacy");ClickCancel();Frames();
+            native.grayed=false;native.touchable=true;Frames();
+            Verify(Actions().children.Count==1 && Find(Actions(),"SaveReplayCode")!=null,"normal replay shows save only");
+            main.showFight.selectedIndex=0;ui.RemoveFromParent();profile.contentPane=null;ReplayLoader.finish=new Finish();Frames();
+            Verify(Actions()==null,"no leftover hint");
+        }
+        static void ReleaseCases() {
+            var r=GameLogicManager.inst.replay;
+            string prior=UnityEngine.PlayerPrefs.value;
+            UnityEngine.PlayerPrefs.value=null;
+            int before=r.requests, shown=r.shows;
+            string root=UnityEngine.Application.persistentDataPath;
+            string archive=System.IO.Path.Combine(root,"ReplayByCodeMod","Replays");
+            string native=System.IO.Path.Combine(root,"Temp","Replay");
+            GuiR();
+            foreach(string code in new[]{"209","208","207","206","205"}) {
+                string dir=System.IO.Directory.CreateDirectory(System.IO.Path.Combine(native,code)).FullName;
+                string original=System.IO.Path.Combine(dir,code);
+                string copy=System.IO.Path.Combine(archive,code+".replay");
+                System.IO.File.WriteAllBytes(original,new byte[]{8,9});
+                var broken=code=="209"?new byte[0]:new byte[]{(byte)(code=="208"?51:code=="207"?52:code=="206"?53:54)};
+                System.IO.File.WriteAllBytes(copy,broken);
+                ReplayLoader.finish=new Finish {ReplayId=code,Version="3.3.0-1.0.0"};
+                GTextInput.last.text=code;Click("OpenReplay");
+                Verify(Named("TryLegacy")!=null && ReplayLoader.original[0]==8,"fall back to native replay "+code);
+                Verify(r.requests==before && r.shows==shown,"no network or auto-start during fallback");
+                Click("CancelLegacy");
+                Verify(System.IO.File.ReadAllBytes(original)[0]==8 && System.IO.File.ReadAllBytes(copy).Length==broken.Length,"both files untouched");
+            }
+            GTextInput.last.text="999";Click("BrowseLocal");Click("NextLocal");
+            Click("SavedEdit0");Click("CancelNote");
+            Verify(Named("PrevLocal")!=null,"cancel note returns to local page 2");
+            Click("SavedWatch0");Click("CancelLegacy");
+            Verify(Named("PrevLocal")!=null,"cancel trial returns to local page 2");
+            Click("BackLocal");Verify(GTextInput.last.text=="999","local browsing preserves manual input");
+            LocalReplays.WriteNew("887",new byte[]{51});
+            Enter("887");Verify(GTextInput.last.editable && r.requests==before && r.shows==shown,"no download after bad backup alone");
+            foreach(string code in new[]{"301","302","303","304","305"}) {
+                ReplayLoader.finish=new Finish{ReplayId=code};
+                GTextInput.last.text=code;Click("SaveInput");Click("CommitNote");
+                var block=new UI.BaseWindow{modal=true,sortingOrder=19000};
+                if(code=="301" || code=="302" || code=="304")ClickCancel();
+                if(code=="302"){GuiR();Verify(Editor()!=null && !GTextInput.last.editable,"reopen backup progress");}
+                if(code=="303")block.Show();
+                if(code=="304")r.fetch.status.fault=true;
+                if(code=="305")profile.HideImmediately();
+                r.fetch.status.IsCompleted=true;c.OnUpdate();Frames();
+                Verify(LocalReplays.Archived(code)==(code!="304") && r.shows==shown,"save despite close or cover, never play "+code);
+                if(code=="303")block.HideImmediately();
+                if(code=="305"){profile.Show();Frames();}
+                if(Editor()==null)GuiR();
+                Verify(Editor()!=null && GTextInput.last.editable,"save completion restores entry");
+            }
+            Enter("301");r.opening.status.value=false;r.opening.status.IsCompleted=true;c.OnUpdate();
+            Verify(GTextInput.last.text=="301","keep selected ID on native rejection");
+            ClickCancel();Frames();UnityEngine.PlayerPrefs.value=prior;ReplayLoader.finish=new Finish();
+        }
+        static void SavedCases() {
+            var r=GameLogicManager.inst.replay;
+            const string id="9007199254740993";
+            int before=r.requests, shows=r.shows;
+            c.OnUnload();
+            c=new ReplayController();c.OnInitialize();Frames();
+            GuiR();
+            Verify(Named("SavedWatch0")!=null && ((GTextField)Named("SavedWatch0").children[2]).text==id,"list restored on restart");
+            GTextInput.last.text="007";
+            Click("SavedEdit0");
+            Verify(GTextInput.last.text=="侦探翻盘","read back original remark");
+            GuiR();Verify(GTextInput.last.text=="侦探翻盘","R while editing remark");
+            GTextInput.last.text="changed";Click("CancelNote");
+            Verify(GTextInput.last.text=="007","cancel restores manual input");
+            Click("SavedEdit0");
+            Verify(GTextInput.last.text=="侦探翻盘","cancel does not modify");
+            GTextInput.last.text="第二局 R键";Click("CodeOnly");
+            Verify(Named("SavedWatch1")==null && ((GTextField)Named("SavedWatch0").children[1]).text=="第二局 R键","edit without duplicate");
+            GTextInput.last.text="nonsense";Click("SaveInput");
+            Verify(Named("CommitNote")==null,"do not save invalid codes");
+            GTextInput.last.text="007";Click("SaveInput");
+            UnityEngine.PlayerPrefs.broken=true;Enter("temp");UnityEngine.PlayerPrefs.broken=false;
+            Verify(Named("CommitNote")!=null && GTextInput.last.text=="temp","write error retains input");
+            GTextInput.last.text="";Click("CodeOnly");
+            Verify(((GTextField)Named("SavedWatch0").children[2]).text=="007" && Named("SavedWatch1")!=null,"save manual, no note, preserve zeros");
+            for(int i=1;i<=3;i++){GTextInput.last.text=i.ToString();Click("SaveInput");GTextInput.last.text="测试"+i;Click("CodeOnly");}
+            Verify(Named("SavedWatch3")!=null && Named("NextPage")!=null && Named("PrevPage")==null,"four rows per page");
+            profile.SetSize(502,410);Frames();
+            Verify(Form().scaleX<1f && Form().x>=0 && Form().y>=0 && Form().height*Form().scaleY<=410,"fits smaller window");
+            profile.SetSize(1920,1080);Frames();
+            Click("NextPage");Verify(((GTextField)Named("SavedWatch0").children[2]).text==id && Named("SavedWatch1")==null,"page 2 lookup");
+            Click("PrevPage");
+            Click("SavedEdit0");Click("DeleteNote");
+            Verify(Named("DeleteNote")!=null && new Bookmarks().Count==5,"delete needs confirmation");
+            Click("DeleteNote");Verify(Named("NextPage")==null && new Bookmarks().Count==4,"delete removes entry");
+            Verify(r.requests==before,"no request when managing records");
+            var blocked=new UI.BaseWindow{modal=true,sortingOrder=6000};
+            Named("SavedWatch3").onClick.action();blocked.Show();Frames();
+            Verify(r.requests==before,"ignore covered saved action");blocked.HideImmediately();Frames();
+            var open=Named("SavedWatch3");open.onClick.action();open.onClick.action();Frames();
+            Verify(r.last==id && r.requests==before+1 && !GTextInput.last.editable,"saved click goes straight to load once");
+            Named("SavedWatch1").onClick.action();Frames();
+            Verify(r.last==id && r.requests==before+1,"block other list action during load");
+            ReplayLoader.finish.ReplayId=id;r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(r.shows==shows+1 && Editor()==null,"saved replay enters native screen");
+            r.opening.status.IsCompleted=r.opening.status.value=true;c.OnUpdate();Frames();
+            Verify(!profile.isShowing,"saved handoff closes profile");
+            profile.Show();Frames();
+            string backup=UnityEngine.PlayerPrefs.value;
+            UnityEngine.PlayerPrefs.value="v1\ntruncated";GuiR();
+            Verify(!Named("SaveInput").touchable && Named("OpenReplay").touchable,"manual watch stays available on damaged preferences");
+            ClickCancel();Verify(UnityEngine.PlayerPrefs.value=="v1\ntruncated","no silent overwrite");
+            UnityEngine.PlayerPrefs.value=backup;
+            ReplayLoader.finish=new Finish();
+        }
+        public static int Run(){
+            c=new ReplayController(); c.OnInitialize();
+            profile=new UI.AccountInfoWindow();
+            var g=GameLogicManager.inst;var r=g.replay;
+            Press(); Verify(Top()==null,"ignore outside profile");
+            profile.Show();
+            Frames();
+            Verify(profile.children.Count==1 && profile.children[0].name=="ReplayByCodeLauncher","profile entry");
+            Stage.inst.onKeyDown.Fire(UnityEngine.KeyCode.F6);Frames();
+            Verify(Editor()==null,"old F6 inactive");
+            Stage.inst.focus=new InputTextField(); Press();GuiR();Verify(Editor()==null,"ignore keyboard while typing");Stage.inst.focus=null;
+            GRoot.inst.focus=new GTextInput();Press();GuiR();Verify(Editor()==null,"respect chat focus");GRoot.inst.focus=null;
+            UnityEngine.Application.isFocused=false;Press();GuiR();Verify(Editor()==null,"ignore in background");UnityEngine.Application.isFocused=true;
+            InputService.ctrl=true;Press();InputService.ctrl=false;Stage.inst.onKeyDown.Fire(UnityEngine.KeyCode.R,true);Frames();
+            Verify(Editor()==null,"modified R ignored");
+            var button=profile.children[0];
+            Verify(button.parent==profile && button.x+button.width/2==profile.width/2,"entry centered");
+            profile.SetSize(1200,700);Frames();
+            Verify(button.x+button.width/2==600,"entry follows resize");
+            var passive=new Window{sortingOrder=350};passive.Show();
+            var invisible=new UI.BaseWindow{visible=false,sortingOrder=400};invisible.Show();
+            var transparent=new UI.BaseWindow{alpha=0,sortingOrder=410};transparent.Show();
+            Frames(); Verify(profile.children.Count==1,"no duplicate launcher");
+            button.onClick.action(); c.OnUpdate();
+            Frames(20);
+            Verify(Top()==transparent && Editor().parent==profile && Editor().onStage,"click works behind decorations");
+            Verify(Editor().opaque && Editor().sortingOrder>button.sortingOrder && profile.children[profile.children.Count-1]==Editor(),"above launcher and shielded");
+            Verify(GTextInput.last.focused,"input focused after attaching");
+            Verify(Form().x==274 && Form().y==159,"centered on owner");
+            profile.SetSize(1920,1080);c.OnUpdate();
+            Verify(Editor().width==1920 && Editor().height==1080 && Form().x==634 && Form().y==349,"editor follows resize");
+            ClickCancel(); Verify(Top()==transparent,"cancel click");
+            transparent.HideImmediately(); invisible.HideImmediately(); passive.HideImmediately();
+            var other=new UI.BaseWindow{modal=true,sortingOrder=500};other.Show(); GuiR();
+            Verify(Top()==other,"honor a real modal");
+            other.HideImmediately();
+            Press();GComponent panel=Editor();Verify(Top()==profile && panel.opaque,"open");
+            GTextInput.last.text="123";
+            other.Show();Frames(40);Enter();
+            Verify(Editor()==panel && GTextInput.last.text=="123" && r.requests==0,"obscured editor retains input without submitting");
+            Verify(!Stage.inst.onKeyDown.Fire(UnityEngine.KeyCode.Escape),"Escape belongs to covering window");
+            other.HideImmediately();c.OnUpdate();
+            Verify(Editor()==panel && GTextInput.last.text=="123","uncovered editor still present");
+            Verify(Stage.inst.onKeyDown.Fire(UnityEngine.KeyCode.Escape),"consume Escape while editor owns focus");
+            c.OnUpdate();Verify(Top()==profile && Editor()==null,"Escape dismisses only the editor");
+            GuiR();panel=Editor();
+            Press();GuiR();Verify(Editor()==panel,"R never closes");
+            ClickCancel(); Verify(Top()==profile && Editor()==null,"cancel before entry");
+            InputService.pressed=true; Stage.inst.onKeyDown.Fire();c.OnUpdate();
+            panel=Editor();Frames(12);Verify(Editor()==panel && panel.opaque && GRoot.inst.stack.Count==1,"simultaneous and held inputs");
+            InputService.pressed=false;c.OnUpdate();
+            Enter("../");Verify(r.requests==0,"invalid");
+            g.room.IsInRoom=true;Enter();Verify(r.requests==0,"room");g.room.IsInRoom=false;
+            g.match.MatchStatus=2;Enter();Verify(r.requests==0,"match");g.match.MatchStatus=0;
+            g.match.InTeam=true;Enter();Verify(r.requests==0,"team");g.match.InTeam=false;
+            r.Session.IsReplay=true;Enter();Verify(r.requests==0,"replay");r.Session.IsReplay=false;
+            Enter(" 123 ");Enter();Verify(r.requests==1 && !r.save && r.last=="123" && !GTextInput.last.editable,"no duplicate, temp");
+            ClickCancel();Verify(Top()==profile && Editor()==null,"close in progress");
+            r.fetch.status.IsCompleted=true;c.OnUpdate();Verify(r.fetch.status.consumed && r.shows==0,"discard late result");
+            Press();panel=Editor();r.cached=true;Enter();Verify(r.requests==1 && GTextInput.last.editable,"inconsistent cache does not fetch or delete");
+            r.cached=false;
+            Enter(); Verify(r.requests==2 && !r.save,"uncached retry");
+            r.fetch.status.value=(null,ReplayLogic.ReplayLoadStatus.DownloadFailed);
+            r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(Editor()==panel && GTextInput.last.editable && r.shows==0,"download error");
+            Enter();r.fetch.status.fault=r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(Editor()==panel && GTextInput.last.editable && r.shows==0,"read exception");
+            Enter("124");r.fetch.status.IsCompleted=true;c.OnUpdate();Verify(r.shows==0 && Editor()==panel,"wrong ID");
+            ReplayLoader.finish.Version="3.3.0-1.0.0";Enter();r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(r.shows==0 && Editor()==panel && Named("TryLegacy")!=null,"version confirmation");Click("CancelLegacy");
+            ReplayLoader.finish=new Finish();
+            Enter();g.room.IsInRoom=true;r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(r.shows==0 && Editor()==panel,"room changed");g.room.IsInRoom=false;
+            Enter();r.fetch.status.IsCompleted=true;c.OnUpdate();Verify(r.shows==1 && Top()==profile,"request native");
+            r.opening.status.value=false;r.opening.status.IsCompleted=true;c.OnUpdate();
+            Verify(Top()==profile && Editor()!=null && GTextInput.last.editable,"native rejected, can retry");
+            var children=Form().children;
+            GTextInput.last.text="123";
+            children[children.Count-1].onClick.action();
+            children[children.Count-1].onClick.action();
+            c.OnUpdate();r.fetch.status.IsCompleted=true;c.OnUpdate();c.OnUpdate();
+            Verify(r.shows==2 && Top()==profile,"button double click");
+            r.opening.status.value=r.opening.status.IsCompleted=true;c.OnUpdate();
+            Verify(!profile.isShowing && Top()==null,"success");
+            profile.Show();Press();Enter();profile.HideImmediately();r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(Top()==null && r.shows==2,"profile closed");
+            Frames(); Verify(profile.children.Count==0,"entry removed with profile");
+            UI.UIManager.inst.currentPanel=new UI.HomePanel(); GuiR();
+            Verify(Top()==null && Editor()!=null && Editor().onStage,"R works in lobby");
+            Enter();r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(r.shows==3 && Top()==null,"handoff from lobby");
+            r.opening.status.value=r.opening.status.IsCompleted=true;c.OnUpdate();
+            GuiR(); Verify(Top()==null && Editor()!=null && Editor().onStage,"lobby reopens");
+            var oldEditor=Editor();UI.UIManager.inst.currentPanel=null; c.OnUpdate();Verify(Top()==null && oldEditor.isDisposed,"leave lobby");
+            profile.Show();InputService.broken=true;Frames();
+            Verify(profile.children.Count==1,"button remains when keyboard fails");
+            profile.children[0].onClick.action();c.OnUpdate();Verify(Editor()!=null && Editor().onStage,"button independent of hotkey"); ClickCancel();
+            GuiR();Verify(Editor()!=null && Editor().onStage,"native key independent of SDK");
+            ClickCancel();
+            var old=Stage.inst;Stage.inst=new Stage(); Frames(121);
+            Verify(old.onKeyDown.handler==null && Stage.inst.onKeyDown.handler!=null,"listener rebind");
+            GuiR();Verify(Editor()!=null && Editor().onStage,"native key still works");
+            var leaving=Editor();
+            Enter();other.Show();r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(r.shows==3 && Editor()==leaving && GTextInput.last.editable,"do not enter playback behind another window");
+            other.HideImmediately();Frames();
+            ClickCancel();Frames();
+            RecordCases();
+            SavedCases();
+            ArchiveAndLegacyCases();
+            ReleaseCases();
+            EntryCases();
+            LegacyHintCases();
+            GuiR();
+            c.OnUnload();Verify(leaving.isDisposed && Top()==profile && profile.children.Count==0 && Stage.inst.onKeyDown.handler==null,"cleanup");
+            return checks;
+        }
+    }
+}

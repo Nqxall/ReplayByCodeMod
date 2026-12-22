@@ -1,0 +1,890 @@
+using System;
+using CesiumLoader.SDK.Inputs;
+using CesiumLoader.SDK.Manifests;
+using CesiumLoader.SDK.Mods;
+using Cysharp.Threading.Tasks;
+using FairyGUI;
+using GameLogic;
+using GameLogic.Replay;
+using UnityEngine;
+using Account = UI.AccountInfoWindow;
+using LoadResult = System.ValueTuple<byte[], GameLogic.ReplayLogic.ReplayLoadStatus>;
+
+[assembly: ModManifest("回放功能增强", "0.1.7", "Nyxal",
+    "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。",
+    Permissions = ModPermission.ReadGameState | ModPermission.GameActions |
+                  ModPermission.Input | ModPermission.UI | ModPermission.FileSystem,
+    Platforms = ModPlatform.Windows | ModPlatform.Android, SdkVersion = "4.2.1")]
+
+namespace ReplayByCodeMod
+{
+    public static class ModEntry
+    {
+        public static void Main() { ModBase.Run(new ReplayController()); }
+    }
+
+    public sealed partial class ReplayController : ModBase
+    {
+        public override string Name { get { return "回放功能增强"; } }
+        public override string Version { get { return "0.1.7"; } }
+        public override string Author { get { return "Nyxal"; } }
+        public override string Description { get { return "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。"; } }
+
+        private enum Phase { Idle, Loading, Opening }
+        private Phase phase;
+        private UniTask<LoadResult>.Awaiter load;
+        private UniTask<bool>.Awaiter show;
+        private Account origin;
+        private ReplayLogic owner;
+        private string requested;
+        private object openingPackage;
+        private GComponent host, panel, pane;
+        private GGraph backdrop;
+        private float lastWidth, lastHeight;
+        private int editorFrames;
+        private UI.HomePanel home;
+        private GComponent launcher;
+        private Stage stage;
+        private int scanDelay, listenerDelay;
+        private bool clicked, guiRequested, wasHeld, firstUpdate, warnedInput, warnedStage, warnedButton;
+        private GTextInput input;
+        private GTextField hint, playText;
+        private GComponent play;
+        private bool submit, dismiss, disposed, warned;
+        private const string Help = "可粘贴对局码，或点击下方的记录查看回放。";
+        private static bool TouchMode { get { return Application.isMobilePlatform || Stage.touchScreen; } }
+
+        public override void OnInitialize()
+        {
+            disposed = false;
+            Log.Info("0.1.7 已就绪。个人信息顶部有回放按钮，大厅也可按 R。");
+        }
+
+        public override void OnUpdate()
+        {
+            if (disposed) return;
+            try
+            {
+                if (!firstUpdate)
+                {
+                    firstUpdate = true;
+                    Log.Info("回放界面更新已启动。");
+                }
+                if (--listenerDelay <= 0)
+                {
+                    Listen();
+                    listenerDelay = stage == null ? 30 : 120;
+                }
+                bool key = PollKey();
+                if (!CanOpen) clicked = guiRequested = false;
+                Tick(key);
+            }
+            catch (Exception e)
+            {
+                if (!warned) Log.Warn("回放入口异常：" + e.GetType().Name + " / " + phase);
+                warned = true;
+                ResetRequest();
+                Close();
+            }
+        }
+
+        private void Tick(bool key)
+        {
+            if (phase == Phase.Opening)
+            {
+                if (!show.IsCompleted) return;
+                bool ok = false;
+                try { ok = show.GetResult(); }
+                catch (Exception e)
+                {
+                    Log.Warn("原生回放界面打开异常：" + e.GetType().Name);
+                    // An exception can leave the native session in its loading state.
+                    // Only release the exact, newly loaded package from this attempt.
+                    var session = owner.Session;
+                    if (session != null && openingPackage != null &&
+                        ReferenceEquals(session.CurrentPackage, openingPackage) &&
+                        !session.IsPlaying && !session.IsPaused)
+                    {
+                        try { owner.ExitReplay(); }
+                        catch (Exception cleanup) { Log.Warn("回放状态清理失败：" + cleanup.GetType().Name); }
+                    }
+                }
+                string previousCode = requested;
+                Account previous = origin;
+                UI.HomePanel previousHome = home;
+                ResetRequest();
+                origin = null;
+                home = null;
+                if (ok)
+                {
+                    if (Visible(previous)) previous.QuitInfoWindow();
+                    Log.Info("已打开游戏原生回放界面。");
+                }
+                else if ((Visible(previous) && Front() == previous) ||
+                         (previousHome != null && Home() == previousHome && Front() == null))
+                {
+                    Open(previous, previousHome, previousCode);
+                    Feedback("游戏无法打开这份回放。", true);
+                }
+                return;
+            }
+            if (phase == Phase.Loading)
+            {
+                WatchEditor();
+                if (!load.IsCompleted)
+                {
+                    if (CanOpen) CheckEntry(key);
+                    return;
+                }
+                LoadResult data;
+                try { data = load.GetResult(); }
+                catch (Exception e)
+                {
+                    Log.Warn("读取回放失败：" + e.GetType().Name);
+                    if (savingFile) FinishSave(default(LoadResult));
+                    else if (StillHere()) Fail("回放读取中断，请检查网络并重试。");
+                    else { ResetRequest(); Close(); }
+                    return;
+                }
+                load = default(UniTask<LoadResult>.Awaiter);
+                if (savingFile) { FinishSave(data); return; }
+                if (!StillHere()) { ResetRequest(); Close(); return; }
+                if (!CanInteract())
+                {
+                    Fail("回放已读完，但有其他窗口在前面。请关闭后再试。");
+                    return;
+                }
+                ValidateAndOpen(data);
+                return;
+            }
+
+            if (panel == null)
+            {
+                CheckEntry(key);
+                return;
+            }
+
+            WatchEditor();
+            if (panel == null) return;
+            if (menuAction != null)
+            {
+                EventCallback0 action = menuAction;
+                menuAction = null;
+                submit = false;
+                if (CanInteract()) action();
+                return;
+            }
+            if (!submit) return;
+            submit = false;
+            if (!CanInteract())
+            {
+                Feedback("请先关闭遮挡输入框的窗口。", true);
+                Log.Info("其他界面位于前台，已暂缓提交。");
+                return;
+            }
+            BeginLoad(Rules.Parse(input.text));
+        }
+
+        private void BeginLoad(string code, bool saveFile = false, bool localOnly = false, EventCallback0 back = null)
+        {
+            if (code == null) { Feedback("请输入完整的纯数字对局码。", true); return; }
+            if (!Ready()) { Feedback("请先退出房间、匹配或回放，再从大厅打开个人信息。", true); return; }
+            requested = code;
+            savingFile = saveFile;
+            if (saveFile) lastSaveNotice = null;
+            owner = GameLogicManager.inst.replay;
+            Busy(true);
+            try
+            {
+                // Resolve local saves before asking the game to fetch anything.
+                if (TryLocal(code, saveFile, back)) return;
+                if (localOnly || owner.IsReplayCached(code))
+                {
+                    Fail("本地文件已移动或不可读，未发起下载。");
+                    return;
+                }
+                Log.Info(saveFile ? "正在请求游戏保存回放。" : "开始临时加载回放。");
+                if (saveFile) playText.text = "保存中…";
+                Feedback(saveFile ? "正在下载并备份，关闭面板后仍会继续。" : "正在向游戏请求回放…", false);
+                load = owner.TryLoadReplayFile(code, saveFile).GetAwaiter();
+                phase = Phase.Loading;
+            }
+            catch (Exception e)
+            {
+                Log.Warn("读取或请求回放失败：" + e.GetType().Name);
+                if (panel != null && input != null) Fail("读取失败，请检查本地文件或网络连接。");
+                else { ResetRequest(); Close(); }
+            }
+        }
+
+        // A broken backup must not hide the native file, and a bad local
+        // source should never trigger an unexpected download or deletion.
+        private bool TryLocal(string code, bool saveFile, EventCallback0 back)
+        {
+            string failure = null;
+            for (int i = 0; i < 2; ++i)
+            {
+                bool backup = i == 0;
+                byte[] bytes;
+                try { bytes = LocalReplays.Read(code, backup); }
+                catch (Exception e)
+                {
+                    Log.Warn((backup ? "独立备份" : "原生文件") + "读取失败：" + e.GetType().Name);
+                    failure = "本地文件无法读取，请检查文件及权限。";
+                    continue;
+                }
+                if (bytes == null) continue;
+                if (saveFile)
+                {
+                    FinishSave(new LoadResult(bytes, ReplayLogic.ReplayLoadStatus.Success));
+                    return true;
+                }
+                string recorded, current, summary;
+                string error = Inspect(bytes, backup, out recorded, out current, out summary);
+                if (error != null)
+                {
+                    failure = error;
+                    Log.Warn(backup ? "独立备份未通过检查，尝试同号原生文件。" : "原生文件未通过检查。");
+                    continue;
+                }
+                if (failure != null) Log.Info("已改用同号原生回放，保留原备份。");
+                else Log.Info(backup ? "正在只读打开独立备份。" : "正在只读打开原生回放。");
+                if (recorded == current) OpenNative(bytes);
+                else ConfirmLegacy(bytes, recorded, current, summary, back, failure != null);
+                return true;
+            }
+            if (failure == null) return false;
+            Fail(failure);
+            return true;
+        }
+
+        private string Inspect(byte[] bytes, bool backup, out string recorded, out string current, out string summary)
+        {
+            recorded = current = summary = null;
+            if (bytes == null || bytes.Length == 0) return "本地回放文件为空。";
+            try
+            {
+                var settlement = ReplayLoader.TryParseReplaySettlementOnly(bytes);
+                var finish = settlement.Item1;
+                if (finish == null) return "这份回放缺少可用的结算信息。";
+                string app = Core.GameSettings.APP_VERSION, res = Core.GameSettings.RES_VERSION;
+                recorded = finish.Version;
+                string error = Rules.CheckHeader(requested, finish.ReplayId, recorded, app, res);
+                if (error != null) return error;
+                current = app + "-" + res;
+                // If another copy is available, catch truncated archives before
+                // handing off to the native session, even on the same version.
+                bool legacy = !Rules.SameVersion(recorded, app, res);
+                if (!legacy && !(backup && owner.IsReplayCached(requested))) return null;
+                if (settlement.Item2 == null) return "回放缺少结算快照，已停止。";
+                return CheckLegacy(bytes, requested, recorded, out summary);
+            }
+            catch (Exception e)
+            {
+                Log.Warn("读取回放结算信息失败：" + e.GetType().Name);
+                return "无法解析这份回放的结算信息。";
+            }
+        }
+
+        private void ValidateAndOpen(LoadResult result)
+        {
+            if (result.Item2 != ReplayLogic.ReplayLoadStatus.Success ||
+                result.Item1 == null || result.Item1.Length == 0)
+            {
+                Fail(result.Item2 == ReplayLogic.ReplayLoadStatus.DownloadFailed
+                    ? "下载失败，请检查对局码、区服和网络。"
+                    : "游戏未能读取这份回放。");
+                return;
+            }
+            if (!Ready() || owner != GameLogicManager.inst.replay)
+            {
+                Fail("当前游戏状态已改变，请回到大厅后重试。");
+                return;
+            }
+            string recorded, current, summary;
+            string error = Inspect(result.Item1, false, out recorded, out current, out summary);
+            if (error != null) { Fail(error); return; }
+            if (recorded != current) ConfirmLegacy(result.Item1, recorded, current, summary);
+            else OpenNative(result.Item1);
+        }
+
+        private bool savingFile, lastSaveError;
+        private string lastSaveNotice;
+        private bool CanOpen { get { return panel == null && (phase == Phase.Idle || (phase == Phase.Loading && savingFile)); } }
+
+        private static bool IsLocal(string code)
+        {
+            if (LocalReplays.Archived(code)) return true;
+            try
+            {
+                var game = GameLogicManager.inst;
+                return game != null && game.replay != null && game.replay.IsReplayCached(code);
+            }
+            catch (Exception) { return false; }
+        }
+
+        private void SaveFile(string code)
+        {
+            if (LocalReplays.Archived(code))
+            {
+                Feedback("号码和备注已保存，保留已有备份。", false);
+                return;
+            }
+            if (!Ready())
+            {
+                Feedback("号码和备注已保存。请回到大厅，点编辑再保存文件。", true);
+                return;
+            }
+            BeginLoad(code, true);
+        }
+
+        // A confirmed save remains a save even if its originating form has
+        // closed. Playback, in contrast, always requires a live foreground UI.
+        private void FinishSave(LoadResult result)
+        {
+            string code = requested;
+            ResetRequest();
+            bool error;
+            string notice = StoreReplay(code, result, out error);
+            if (StillHere())
+            {
+                Busy(false);
+                if (!error && CanInteract()) ShowMain(input.text, false);
+                Feedback(notice, error);
+            }
+            else
+            {
+                Close();
+                lastSaveNotice = notice;
+                lastSaveError = error;
+                if (error) Log.Warn(notice); else Log.Info(notice);
+            }
+        }
+
+        private string StoreReplay(string code, LoadResult result, out bool error)
+        {
+            error = true;
+            if (result.Item2 == ReplayLogic.ReplayLoadStatus.SaveLimitReached)
+                return "游戏原生保存已达上限。已保留号码和备注，未下载。";
+            if (result.Item2 != ReplayLogic.ReplayLoadStatus.Success || result.Item1 == null || result.Item1.Length == 0)
+                return "下载失败。已保留号码和备注，可在编辑中重试。";
+            try
+            {
+                var finish = ReplayLoader.TryParseReplaySettlementOnly(result.Item1).Item1;
+                if (finish == null || finish.ReplayId != code)
+                    return "无法核对回放 ID，未生成备份。号码和备注已保留。";
+                bool created = LocalReplays.WriteNew(code, result.Item1);
+                error = false;
+                return created ? "号码和备注已保存，回放文件已独立备份。" : "本地已存在备份，未覆盖。";
+            }
+            catch (Exception e)
+            {
+                Log.Warn("备份回放失败：" + e.GetType().Name);
+                return "未完成独立备份。号码和备注已保留，请检查磁盘空间和权限。";
+            }
+        }
+
+        // Parse the original payload with the client's own decoder before
+        // offering cross-version playback. This does not create a replay session.
+        private static string CheckLegacy(byte[] bytes, string code, string version, out string summary)
+        {
+            summary = null;
+            try
+            {
+                var parsed = ReplayLoader.LoadServerPackStream(bytes);
+                if (!parsed.Success || parsed.GameFinish == null || parsed.Package == null ||
+                    parsed.GameFinish.ReplayId != code || parsed.GameFinish.Version != version)
+                    return "当前客户端无法完整解析这份旧回放，已停止。";
+                var package = parsed.Package;
+                if (package.Frames == null || package.Frames.Count == 0 ||
+                    package.TurnNodes == null || package.TurnNodes.Count == 0)
+                    return "旧回放缺少有效帧或回合节点，已停止。";
+                summary = package.Frames.Count + " 帧  ·  " + package.TurnNodes.Count + " 个回合节点";
+                return null;
+            }
+            catch (Exception)
+            {
+                return "旧回放解码失败，可能与当前版本不兼容。";
+            }
+        }
+
+        // Only hold the unmodified byte array in the confirmation callbacks.
+        // Disposing the form releases it unless native playback has started.
+        private void ConfirmLegacy(byte[] bytes, string recorded, string current, string summary,
+                                   EventCallback0 back = null, bool fallback = false)
+        {
+            string code = requested;
+            var source = owner;
+            ResetRequest();
+            Form(fallback ? "跨版本回放 · 已改用原生文件" : "跨版本回放", 428);
+            Label(pane, 32, 74, 588, 38, "对局码   " + code, 21, 0xEDF4FF, false, true);
+            Label(pane, 32, 119, 588, 38, "录制版本   " + Rules.ShortVersion(recorded), 21, 0xFFCA56, false, true);
+            Label(pane, 32, 157, 588, 38, "当前版本   " + Rules.ShortVersion(current), 21, 0xCFDAEE, false, false);
+            Label(pane, 32, 202, 588, 38, "已解析   " + summary, 20, 0x8CEBD0, false, true);
+            Label(pane, 32, 250, 590, 36, "新旧机制或资源不同，画面和操作结果可能有偏差，", 19, 0xFFCFAB, false, false);
+            Label(pane, 32, 285, 590, 36, "也可能中途停止。试播不会改写原文件。", 19, 0xFFCFAB, false, false);
+            GTextField caption;
+            Button(pane, 32, 345, 208, "返回", 0x334766, 0xEDF4FF, delegate {
+                QueueMenu(delegate { if (back != null) back(); else ShowMain(code, false); });
+            }, out caption, 54, 21).name = "CancelLegacy";
+            Button(pane, 256, 345, 364, "尝试播放", 0xFFCA56, 0x312407, delegate {
+                QueueMenu(delegate {
+                    if (!Ready() || GameLogicManager.inst.replay != source)
+                    {
+                        ShowMain(code, false);
+                        Feedback("当前状态已改变，请返回大厅后重试。", true);
+                        return;
+                    }
+                    owner = source;
+                    requested = code;
+                    OpenNative(bytes);
+                });
+            }, out caption, 54, 22).name = "TryLegacy";
+        }
+
+        private void OpenNative(byte[] bytes)
+        {
+            Log.Info("正在将原始回放交给游戏原生播放器。");
+            HidePanel();
+            object previous = owner.Session == null ? null : owner.Session.CurrentPackage;
+            show = owner.ShowReplayResultAsync(bytes).GetAwaiter();
+            var current = owner.Session == null ? null : owner.Session.CurrentPackage;
+            openingPackage = ReferenceEquals(previous, current) ? null : current;
+            phase = Phase.Opening;
+        }
+
+        private static bool Ready()
+        {
+            var g = GameLogicManager.inst;
+            if (g == null || g.match == null || g.room == null || g.replay == null ||
+                g.room.IsInRoom || (g.replay.Session != null && g.replay.Session.IsReplay))
+                return false;
+            var m = g.match.matchData;
+            if (m != null && (m.InTeam || (int)m.MatchStatus != 0)) return false;
+            return g.match.CheckOperateForMatch();
+        }
+
+        // Queue actions for the next update. Only consume Escape when it is
+        // directed at our editor so the underlying profile remains open.
+        private void OnGuiKey(EventContext evt)
+        {
+            if (disposed || evt == null || evt.inputEvent == null) return;
+            if (evt.inputEvent.keyCode == KeyCode.Escape && panel != null && CanInteract())
+            {
+                dismiss = true;
+                evt.StopPropagation();
+                return;
+            }
+            if (evt.inputEvent.keyCode == KeyCode.R && CanOpen &&
+                !evt.inputEvent.ctrlOrCmd && !evt.inputEvent.alt && !evt.inputEvent.shift && ShortcutAllowed())
+                guiRequested = true;
+        }
+
+        private void OnLauncherClicked()
+        {
+            if (!disposed && CanOpen)
+                clicked = true;
+        }
+
+        private void RemoveListener()
+        {
+            Stage old = stage;
+            stage = null;
+            if (old != null && !old.isDisposed) old.onKeyDown.RemoveCapture(OnGuiKey);
+        }
+
+        private void Listen()
+        {
+            try
+            {
+                Stage next = Stage.inst;
+                if (stage == next && next != null && !next.isDisposed) return;
+                RemoveListener();
+                if (next == null || next.isDisposed) return;
+                next.onKeyDown.AddCapture(OnGuiKey);
+                stage = next;
+                Log.Info("FairyGUI 键盘事件已绑定。");
+            }
+            catch (Exception e)
+            {
+                if (!warnedStage) Log.Warn("键盘事件绑定失败：" + e.GetType().Name);
+                warnedStage = true;
+            }
+        }
+
+        // A letter shortcut must never fire while typing in a game field or IME.
+        private static bool ShortcutAllowed()
+        {
+            if (!Application.isFocused) return false;
+            var current = Stage.inst;
+            if (current != null && current.focus is InputTextField) return false;
+            var root = GRoot.inst;
+            return root == null || !(root.focus is GTextInput);
+        }
+
+        private bool PollKey()
+        {
+            if (warnedInput) return false;
+            try
+            {
+                bool held = InputService.IsKeyHeld(KeyCode.R);
+                bool first = held && !wasHeld;
+                wasHeld = held;
+                return first && ShortcutAllowed() &&
+                       !InputService.IsKeyHeld(KeyCode.LeftControl) && !InputService.IsKeyHeld(KeyCode.RightControl) &&
+                       !InputService.IsKeyHeld(KeyCode.LeftAlt) && !InputService.IsKeyHeld(KeyCode.RightAlt) &&
+                       !InputService.IsKeyHeld(KeyCode.LeftShift) && !InputService.IsKeyHeld(KeyCode.RightShift);
+            }
+            catch (Exception e)
+            {
+                Log.Warn("SDK 按键检测不可用：" + e.GetType().Name);
+                warnedInput = true;
+                return false;
+            }
+        }
+
+        // The game's GetTopWindow counts hidden and decorative windows too.
+        // Only game windows and modals can block actions on the host.
+        private Window Front()
+        {
+            GRoot root = GRoot.inst;
+            if (root == null || root.isDisposed) return null;
+            for (int i = root.numChildren - 1; i >= 0; --i)
+            {
+                Window w = root.GetChildAt(i) as Window;
+                if (!Visible(w) || w.alpha <= 0.001f) continue;
+                if (w.modal) return w;
+                // Native copy shows a temporary message in a persistent, touchable
+                // overlay. Leave it intact and keep looking for the window below.
+                if (w.GetType() == typeof(UI.SystemTipsWindow)) continue;
+                if (w is UI.BaseWindow && w.touchable) return w;
+            }
+            return null;
+        }
+
+        private static UI.HomePanel Home()
+        {
+            var ui = UI.UIManager.inst;
+            var current = ui == null ? null : ui.currentPanel;
+            return current is UI.HomePanel && current.IsOpen() ? (UI.HomePanel)current : null;
+        }
+
+        private static bool Visible(Window w)
+        {
+            return w != null && !w.isDisposed && w.visible && w.isShowing && w.onStage;
+        }
+
+        // The editor is a child of the screen that owns it. A top-level
+        // Window can sit behind a game window with a positive sortingOrder.
+        // Being temporarily covered does not mean the user left the screen.
+        private bool StillHere()
+        {
+            if (panel == null || panel.isDisposed || host == null || host.isDisposed ||
+                panel.parent != host) return false;
+            if (origin != null) return host == origin && origin.isShowing;
+            return home != null && Home() == home && home.UIObject == host;
+        }
+
+        private bool CanInteract()
+        {
+            return StillHere() && host.visible && host.onStage && Front() == origin;
+        }
+
+        private void LayoutEditor()
+        {
+            float w = host.width > 0f ? host.width : GRoot.inst.width;
+            float h = host.height > 0f ? host.height : GRoot.inst.height;
+            if (w == lastWidth && h == lastHeight) return;
+            lastWidth = w;
+            lastHeight = h;
+            panel.SetSize(w, h);
+            var shade = new Color(0.02f, 0.05f, 0.12f, 0.58f);
+            backdrop.DrawRect(w, h, 0, shade, shade);
+            float scale = Math.Max(0.1f, Math.Min(1f, Math.Min((w - 24f) / pane.width, (h - 24f) / pane.height)));
+            pane.SetScale(scale, scale);
+            pane.SetXY(Math.Max(0f, (w - pane.width * scale) * 0.5f),
+                       Math.Max(0f, (h - pane.height * scale) * 0.5f));
+        }
+
+        private void WatchEditor()
+        {
+            if (panel == null) return;
+            if (dismiss) { Close(); return; }
+            if (!StillHere())
+            {
+                Log.Info("输入层已移除，原页面关闭或控件已脱离。");
+                Close();
+                return;
+            }
+            RefreshEntryPrompt();
+            LayoutEditor();
+            if (++editorFrames == 12)
+                Log.Info("输入层已保持 12 帧，挂载状态 " + panel.onStage +
+                         "，宽高 " + panel.width + "×" + panel.height);
+        }
+
+        private void FocusInput()
+        {
+            // A focus request opens the soft keyboard on touch devices.
+            if (input == null || input.isDisposed || TouchMode) return;
+            try { input.RequestFocus(); }
+            catch (Exception e) { Log.Warn("请手动点击输入框：" + e.GetType().Name); }
+        }
+
+        private void RemoveLauncher()
+        {
+            var old = launcher;
+            launcher = null;
+            if (old == null || old.isDisposed) return;
+            old.RemoveFromParent();
+            old.Dispose();
+        }
+
+        private void SyncLauncher(Account account)
+        {
+            if (launcher != null && (launcher.isDisposed || account == null || launcher.parent != account))
+                RemoveLauncher();
+            if (!Visible(account)) return;
+            if (launcher == null)
+            {
+                GTextField title;
+                launcher = Button(account, 0, 0, 218, TouchMode ? "回放功能增强" : "回放功能增强  R", 0x66E0C3, 0x102E34,
+                                  OnLauncherClicked, out title, 48, 20);
+                launcher.name = "ReplayByCodeLauncher";
+                launcher.sortingOrder = 100;
+                Log.Info("已在个人信息页顶部添加回放按钮。");
+            }
+            float width = account.width > 0f ? account.width : GRoot.inst.width;
+            launcher.SetXY(Math.Max(0f, (width - launcher.width) * 0.5f), 14f);
+        }
+
+        private void CheckEntry(bool key)
+        {
+            bool click = clicked, gui = guiRequested;
+            clicked = guiRequested = false;
+            if (pendingAction != DetailAction.None)
+            {
+                HandleDetail();
+                return;
+            }
+            if (!click && !gui && !key && --scanDelay > 0 && actions == null) return;
+            scanDelay = 6;
+            Window front = Front();
+            Account account = front as Account;
+            if (!click && !gui && !key)
+            {
+                try { SyncActions(account); }
+                catch (Exception e)
+                {
+                    if (!warnedCard) Log.Warn("对局详情按钮更新失败：" + e.GetType().Name);
+                    warnedCard = true;
+                    RemoveActions();
+                }
+                try { SyncLauncher(account); }
+                catch (Exception e)
+                {
+                    if (!warnedButton) Log.Warn("创建回放按钮失败：" + e.GetType().Name);
+                    warnedButton = true;
+                }
+                return;
+            }
+
+            Log.Info("请求打开：" + (click ? "按钮" : gui ? "FairyGUI R" : "SDK R")
+                + "，前台窗口 " + (front == null ? "无" : front.GetType().Name));
+            if (!click && !ShortcutAllowed()) return;
+            if (click && (account == null || launcher == null || launcher.parent != account)) return;
+            UI.HomePanel lobby = front == null && !click ? Home() : null;
+            if (account == null && lobby == null)
+            {
+                Log.Info("仅在大厅或个人信息页响应，请关闭其他弹窗。");
+                return;
+            }
+            Open(account, lobby);
+        }
+
+        private void ResetRequest()
+        {
+            phase = Phase.Idle;
+            load = default(UniTask<LoadResult>.Awaiter);
+            show = default(UniTask<bool>.Awaiter);
+            owner = null;
+            openingPackage = null;
+            requested = null;
+            savingFile = false;
+            submit = dismiss = false;
+        }
+
+        private void Fail(string message)
+        {
+            if (savingFile) message = "号码和备注已保留。文件保存失败，可在编辑中重试。";
+            ResetRequest();
+            Busy(false);
+            Feedback(message, true);
+            if (CanInteract()) FocusInput();
+        }
+
+        private void Busy(bool value)
+        {
+            input.editable = !value;
+            if (menu != null)
+            {
+                menu.touchable = !value;
+                menu.alpha = value ? 0.6f : 1f;
+            }
+            play.touchable = !value;
+            play.alpha = value ? 0.55f : 1f;
+            playText.text = value ? "读取中…" : "打开回放";
+        }
+
+        private void Feedback(string message, bool error)
+        {
+            hint.color = error ? Ink(0xFFB59C) : Ink(0xCFDAEE);
+            hint.text = message;
+        }
+
+        private void Open(Account account, UI.HomePanel lobby, string selectedCode = null, bool save = false)
+        {
+            origin = account;
+            home = lobby;
+            submit = dismiss = false;
+            host = account != null ? (GComponent)account : lobby.UIObject;
+            if (host == null || host.isDisposed)
+            {
+                Log.Warn("页面尚未就绪，无法挂载回放输入框。");
+                Close();
+                return;
+            }
+            editorFrames = 0;
+            lastWidth = lastHeight = -1f;
+            panel = new GComponent();
+            panel.name = "ReplayByCodeEditor";
+            panel.opaque = true;
+            panel.sortingOrder = 200;
+            backdrop = new GGraph();
+            backdrop.touchable = false;
+            panel.AddChild(backdrop);
+            host.AddChild(panel);
+            Log.Info("输入层已添加到 " + host.GetType().Name + "，宿主层级 " + host.sortingOrder);
+            pageIndex = 0;
+            try { saved = new Bookmarks(); }
+            catch (Exception e)
+            {
+                saved = null;
+                Log.Warn("无法读取本机对局码列表：" + e.GetType().Name);
+            }
+            if (save && saved != null) ShowNote(selectedCode, true);
+            else ShowMain(selectedCode, selectedCode == null && !savingFile);
+            if (savingFile)
+            {
+                Busy(true);
+                playText.text = "保存中…";
+                Feedback("正在下载并备份，关闭面板后仍会继续。", false);
+            }
+            else if (lastSaveNotice != null && !save && selectedCode == null)
+            {
+                Feedback(lastSaveNotice, lastSaveError);
+                lastSaveNotice = null;
+            }
+            warned = false;
+        }
+
+        private void QueuePlay()
+        {
+            if (phase == Phase.Idle && !dismiss && menuAction == null && play != null) submit = true;
+        }
+
+        private void QueueClose() { dismiss = true; }
+
+        private static Color Ink(int rgb)
+        {
+            return new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f,
+                             (rgb & 255) / 255f, 1f);
+        }
+
+        private static void Shape(GComponent parent, float x, float y, float w, float h,
+                                  float r, int rgb)
+        {
+            var shape = new GGraph();
+            shape.SetXY(x, y);
+            shape.DrawRoundRect(w, h, Ink(rgb), new float[] { r, r, r, r });
+            shape.touchable = false;
+            parent.AddChild(shape);
+        }
+
+        private static void Style(GTextField text, int size, int rgb, bool bold)
+        {
+            var fmt = text.textFormat;
+            fmt.size = size;
+            fmt.color = Ink(rgb);
+            fmt.bold = bold;
+            text.textFormat = fmt;
+        }
+
+        private static GTextField Label(GComponent parent, float x, float y, float w, float h,
+                                        string title, int size, int rgb, bool center, bool bold)
+        {
+            var label = new GTextField();
+            label.autoSize = AutoSizeType.None;
+            label.singleLine = true;
+            label.touchable = false;
+            label.SetSize(w, h);
+            label.SetXY(x, y);
+            label.align = center ? AlignType.Center : AlignType.Left;
+            label.verticalAlign = VertAlignType.Middle;
+            Style(label, size, rgb, bold);
+            label.text = title;
+            parent.AddChild(label);
+            return label;
+        }
+
+        private static GComponent Button(GComponent parent, int x, int y, int width, string title,
+                                         int bg, int fg, EventCallback0 click, out GTextField caption,
+                                         int height = 60, int size = 23)
+        {
+            var target = new GComponent();
+            target.SetXY(x, y);
+            target.SetSize(width, height);
+            target.opaque = true;
+            Shape(target, 0, 0, width, height, 12, bg);
+            caption = Label(target, 0, 0, width, height, title, size, fg, true, true);
+            target.onClick.Add(click);
+            parent.AddChild(target);
+            return target;
+        }
+
+        private void HidePanel()
+        {
+            GComponent old = panel;
+            panel = pane = host = menu = null;
+            menuAction = null;
+            saved = null;
+            backdrop = null;
+            hint = playText = entryPrompt = null;
+            play = null;
+            input = null;
+            submit = dismiss = false;
+            if (old == null || old.isDisposed) return;
+            old.RemoveFromParent();
+            old.Dispose();
+        }
+
+        private void Close()
+        {
+            origin = null;
+            home = null;
+            HidePanel();
+        }
+
+        public override void OnUnload()
+        {
+            disposed = true;
+            ResetRequest();
+            try { RemoveListener(); }
+            finally
+            {
+                try { RemoveActions(); RemoveLauncher(); }
+                finally { Close(); }
+            }
+        }
+    }
+}
