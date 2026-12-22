@@ -1,0 +1,16 @@
+{
+  "Enabled": true,
+  "OpenPanelKey": "R",
+  "PageSize": 4,
+  "_comments": {
+    "Enabled": {
+      "zh-Hans": "启用回放功能增强。关闭后立即移除模组界面并停用快捷键。"
+    },
+    "OpenPanelKey": {
+      "zh-Hans": "大厅或个人信息页打开面板的单键，默认 R。设为 None 可只用按钮。"
+    },
+    "PageSize": {
+      "zh-Hans": "收藏和本地回放每页显示的条数，可设为 1 到 4。"
+    }
+  }
+}

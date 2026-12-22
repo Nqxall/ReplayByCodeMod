@@ -1,23 +1,34 @@
 回放功能增强 · 构建说明
 
-需要 Windows x64、PowerShell 7、.NET Framework 4.8、CesiumLoader 4.2.1 的 SDK 以及 AstralParty.Toys 的 Protocol 目录。下面的路径均为示例。命令从仓库根目录执行。
+需要 Windows x64、PowerShell 7、CesiumLoader 4.6.1 的 SDK 以及 AstralParty.Toys 的 Protocol 目录。下面的路径均为示例。命令从仓库根目录执行。
 
 一键构建并打包
 
     .\package.ps1 -Game 'D:\游戏目录' -Toys 'D:\AstralParty.Toys'
 
-打包脚本依次在独立进程中构建并执行离线测试。产物为 dist\ReplayByCodeMod-版本.zip 以及同名 .sha256 文件。安装包中只有 ReplayByCodeMod 目录下的 DLL 和 JSON。脚本不会启动游戏，也不会自动安装或上传模组。
+打包脚本在独立进程中构建并执行离线测试。产物为 dist\ReplayByCodeMod-版本.zip 以及同名 .sha256 文件。安装包只包含 ReplayByCodeMod 目录下的 DLL、同名清单、默认 config.json 和 README.md。脚本不会启动游戏，也不会自动安装或上传模组。
 
 单独构建
 
     .\src\build.ps1 -Game 'D:\游戏目录' -Toys 'D:\AstralParty.Toys'
 
-Game 指向包含 AstralParty_ModLoader 的游戏目录，Toys 指向包含 Protocol 的工具箱目录。编译器使用 PowerShell 7 自带的 Roslyn。脚本会从本地读取以下引用。
+Game 指向包含 AstralParty_ModLoader 的游戏目录，Toys 指向包含 Protocol 的工具箱目录。脚本用 PowerShell 7 的 Roslyn 编译器，按 src\ReplayByCodeMod.csproj 读取源文件、版本和引用，目标为 netstandard2.0。
     AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll
-    Protocol 下的 mscorlib、System、System.Core、UnityEngine.CoreModule、UniTask、Google.Protobuf.Runtime、AstralParty.Runtime
-    系统的 .NET Framework netstandard 2.0 外观程序集
+    Protocol 下的 UnityEngine.CoreModule、UniTask、Google.Protobuf.Runtime、AstralParty.Runtime
+    NuGet 的 NETStandard.Library 2.0.3 内 build/netstandard2.0/ref 的引用程序集
+
+首次运行会下载并校验官方 NuGet 包。离线构建可预先把相同文件放在仓库的 obj\netstandard.library.2.0.3.nupkg 中。构建不使用游戏自带的 mscorlib 或 System.Core 作为基础库。
 
 若 Protocol 缺少 UnityEngine.IMGUIModule.dll，构建时在内存里声明游戏原生复制所用的 GUIUtility.systemCopyBuffer 写入接口和 FairyGUI 粘贴所用的 TextEditor 接口。实际运行使用 Unity 自带的模块。安装包不含上述任何引用程序集。
+
+发布检查
+
+从官方 apcsm 工具包提取 CesiumLoader.Analyzers.dll 放到仓库 refs 目录后运行 package.ps1。构建脚本会执行分析器并将其诊断视为失败。缺少分析器会显示警告。也可将完整 SDK、游戏引用和 IMGUI 引用放入 refs 后使用标准 .NET SDK 构建 csproj。
+
+在仓库根目录运行以下命令，校验清单、配置和源码。默认配置及简体中文说明来自 ModEntry.Populate。修改默认值后可通过 apcsm sync . 生成配置，再检查差异。
+
+    apcsm sync . --verify
+    apcsm check . --json
 
 单项测试
 
@@ -28,17 +39,18 @@ Game 指向包含 AstralParty_ModLoader 的游戏目录，Toys 指向包含 Prot
     .\src\tests\flow.ps1
     .\src\tests\layers.ps1
 
-test.ps1 检查真实 DLL、清单、署名、版本和号码校验。可选 -ReplayFolder '原生回放根目录' 会验证同名文件夹下的数字文件，走原生解码和跨版本预检，并比对原文件校验值。此选项不会进入实际播放画面。
-BookmarksCheck.ps1 用内存模拟偏好设置，验证自动编号、旧版空备注、重复保存、写入失败和异常记录。
+test.ps1 检查真实 DLL 的目标框架、外部引用、权限、裁剪风险、清单、默认配置和号码校验。可选 -ReplayFolder '原生回放根目录' 会验证同名文件夹下的数字文件，走原生解码和跨版本预检，并比对原文件校验值。此选项不会进入实际播放画面。
+BookmarksCheck.ps1 在隔离的临时目录中验证旧收藏迁移、自动编号、重复保存、写入失败、异常记录保护和中断恢复。
 flow.ps1 使用替代类模拟界面、按键与异步加载，向独立的临时测试目录写入合成数据。包括输入提示、触屏粘贴、灰色按钮下的试播提示及空间不足时的布局、关闭面板后继续备份、损坏的独立备份回退原生文件、跨版本试播和原生打开失败后的恢复。替代类不会编入模组。
 flow.ps1 还会按 6 种时机打开战绩详情，检查首次可用时的按钮显示、原生内容层淡出、退场点击、快速重开和窗口内容替换。
 战绩切换用例模拟本地同步更新以及等待 1、2、6、48 帧的在线更新，检查原按钮的可见性、位置、点击保护和最终保存的号码。
 layers.ps1 覆盖不同个人信息页层级下的按钮和快捷键。单次观察 180 帧。
+flow.ps1 也验证配置即时切换、SDK 按键恢复、缺失单例、切场清理、旧备份迁移和文件移动失败后的清理。
 若需统计真实样本中已有结果的掷骰消息，可另行执行以下命令。它不会打印完整的对局码或玩家信息。
 
     .\src\tests\Dice.ps1 -Toys 'D:\AstralParty.Toys' -ReplayFolder '原生回放根目录'
 
 维护约定
 
-修改版本号、作者、名称或简介时，请同步更新 ReplayByCodeMod.cs 与 ReplayByCodeMod.json。保留内部 ID ReplayByCodeMod、偏好设置键 ReplayByCodeMod.Bookmarks.v1 及独立备份目录，以便用户覆盖升级。
+修改版本号、作者、名称或简介时，请同步更新 ReplayByCodeMod.csproj、ReplayByCodeMod.cs 与 ReplayByCodeMod.json。旧偏好设置键 ReplayByCodeMod.Bookmarks.v1 和旧备份目录仅供读取。新数据保存在模组目录下的 data 中。
 发布前检查游戏内按 R、原生复制、好友战绩、保存及跨版本试播。Android 需另行实机检查模组加载、软键盘、粘贴与文件访问。请勿把本机回放、日志、用户配置、游戏或工具箱的 DLL 提交到仓库。

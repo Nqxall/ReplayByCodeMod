@@ -1,32 +1,48 @@
 using System;
+using System.Runtime.CompilerServices;
+using CesiumLoader.SDK.Configuration;
 using CesiumLoader.SDK.Inputs;
 using CesiumLoader.SDK.Manifests;
 using CesiumLoader.SDK.Mods;
+using CesiumLoader.SDK.UserInterface;
 using Cysharp.Threading.Tasks;
 using FairyGUI;
 using GameLogic;
 using GameLogic.Replay;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Account = UI.AccountInfoWindow;
 using LoadResult = System.ValueTuple<byte[], GameLogic.ReplayLogic.ReplayLoadStatus>;
 
-[assembly: ModManifest("回放功能增强", "0.1.9", "Nyxal",
+[assembly: ModManifest("回放功能增强", "0.1.10", "Nyxal",
     "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。",
-    Permissions = ModPermission.ReadGameState | ModPermission.GameActions |
+    Permissions = ModPermission.ReadGameState |
                   ModPermission.Input | ModPermission.UI | ModPermission.FileSystem,
-    Platforms = ModPlatform.Windows | ModPlatform.Android, SdkVersion = "4.2.1")]
+    Platforms = ModPlatform.Windows | ModPlatform.Android, SdkVersion = "4.6.1")]
 
 namespace ReplayByCodeMod
 {
     public static class ModEntry
     {
-        public static void Main() { ModBase.Run(new ReplayController()); }
+        public static void Main()
+        {
+            SdkManifest.ExportSidecar();
+            ModBase.Run(new ReplayController());
+        }
+
+        [ModConfigDefaults]
+        public static void Populate(ModConfig cfg)
+        {
+            cfg.SetDefault("Enabled", true, ConfigDoc.Of("启用回放功能增强。关闭后立即移除模组界面并停用快捷键。"));
+            cfg.SetDefault("OpenPanelKey", "R", ConfigDoc.Of("大厅或个人信息页打开面板的单键，默认 R。设为 None 可只用按钮。"));
+            cfg.SetDefault("PageSize", 4, ConfigDoc.Of("收藏和本地回放每页显示的条数，可设为 1 到 4。"));
+        }
     }
 
     public sealed partial class ReplayController : ModBase
     {
         public override string Name { get { return "回放功能增强"; } }
-        public override string Version { get { return "0.1.9"; } }
+        public override string Version { get { return "0.1.10"; } }
         public override string Author { get { return "Nyxal"; } }
         public override string Description { get { return "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。"; } }
 
@@ -41,35 +57,80 @@ namespace ReplayByCodeMod
         private GComponent host, panel, pane;
         private GGraph backdrop;
         private float lastWidth, lastHeight;
-        private int editorFrames;
         private UI.HomePanel home;
         private GComponent launcher;
+        private GTextField launcherTitle;
         private Stage stage;
+        private bool enabled = true;
+        private KeyCode openKey = KeyCode.R;
+        private DateTime nextKeyPoll;
         private int scanDelay, listenerDelay, lastRootChildren;
-        private bool clicked, guiRequested, wasHeld, firstUpdate, warnedInput, warnedStage, warnedButton;
+        private bool clicked, guiRequested, wasHeld, warnedInput, warnedStage, warnedButton;
         private GTextInput input;
         private GTextField hint, playText;
         private GComponent play;
         private bool submit, dismiss, disposed, warned;
         private const string Help = "可粘贴对局码，或点击下方的记录查看回放。";
-        private static bool TouchMode { get { return Application.isMobilePlatform || Stage.touchScreen; } }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool Mobile() { return Application.isMobilePlatform; }
+        private static bool TouchMode
+        {
+            get
+            {
+                if (Stage.touchScreen) return true;
+                try { return Mobile(); }
+                catch (Exception) { return false; }
+            }
+        }
+        private string LauncherText
+        {
+            get { return TouchMode || openKey == KeyCode.None ? Name : Name + "  " + openKey; }
+        }
 
         public override void OnInitialize()
         {
             disposed = false;
-            Log.Info(Version + " 已就绪。个人信息顶部有回放按钮，大厅也可按 R。");
+            OnConfigChanged();
+            Log.Info(Version + (enabled ? " 已就绪，快捷键 " + openKey : " 已关闭。"));
         }
 
-        public override void OnUpdate()
+        public override void OnConfigChanged()
         {
             if (disposed) return;
             try
             {
-                if (!firstUpdate)
+                var cfg = Config;
+                if (cfg == null) return;
+                ModEntry.Populate(cfg);
+                enabled = cfg.GetBool("Enabled", true);
+                if (!enabled) ClearScene();
+                var key = cfg.GetEnum("OpenPanelKey", KeyCode.R);
+                if (!Enum.IsDefined(typeof(KeyCode), key) || key == KeyCode.Escape ||
+                    key == KeyCode.LeftControl || key == KeyCode.RightControl || key == KeyCode.LeftAlt ||
+                    key == KeyCode.RightAlt || key == KeyCode.LeftShift || key == KeyCode.RightShift)
+                    key = KeyCode.R;
+                if (openKey != key)
                 {
-                    firstUpdate = true;
-                    Log.Info("回放界面更新已启动。");
+                    openKey = key;
+                    guiRequested = wasHeld = false;
+                    if (launcherTitle != null && !launcherTitle.isDisposed) launcherTitle.text = LauncherText;
                 }
+                int size = Math.Max(1, Math.Min(4, cfg.GetInt("PageSize", 4)));
+                if (PageSize != size)
+                {
+                    PageSize = size;
+                    if (phase == Phase.Idle && refreshList != null && StillHere()) refreshList();
+                }
+                cfg.SaveIfDirty();
+            }
+            catch (Exception e) { Log.Warn("应用回放配置失败，保留可用设置。" + e.GetType().Name); }
+        }
+
+        public override void OnUpdate()
+        {
+            if (disposed || !enabled) return;
+            try
+            {
                 if (--listenerDelay <= 0)
                 {
                     Listen();
@@ -188,11 +249,12 @@ namespace ReplayByCodeMod
         private void BeginLoad(string code, bool saveFile = false, bool localOnly = false, EventCallback0 back = null)
         {
             if (code == null) { Feedback("请输入完整的纯数字对局码。", true); return; }
-            if (!Ready()) { Feedback("请先退出房间、匹配或回放，再从大厅打开个人信息。", true); return; }
+            var replay = ReadyReplay();
+            if (replay == null) { Feedback("请先退出房间、匹配或回放，再从大厅打开个人信息。", true); return; }
             requested = code;
             savingFile = saveFile;
             if (saveFile) lastSaveNotice = null;
-            owner = GameLogicManager.inst.replay;
+            owner = replay;
             Busy(true);
             try
             {
@@ -226,7 +288,8 @@ namespace ReplayByCodeMod
             {
                 bool backup = i == 0;
                 byte[] bytes;
-                try { bytes = LocalReplays.Read(code, backup); }
+                bool legacyBackup;
+                try { bytes = LocalReplays.Read(code, backup, out legacyBackup); }
                 catch (Exception e)
                 {
                     Log.Warn((backup ? "独立备份" : "原生文件") + "读取失败：" + e.GetType().Name);
@@ -246,6 +309,13 @@ namespace ReplayByCodeMod
                     failure = error;
                     Log.Warn(backup ? "独立备份未通过检查，尝试同号原生文件。" : "原生文件未通过检查。");
                     continue;
+                }
+                if (legacyBackup)
+                {
+                    // Migrate only a selected, validated backup. A full or read-only
+                    // mod directory must not block playback of the original.
+                    try { LocalReplays.WriteNew(code, bytes); }
+                    catch (Exception e) { Log.Warn("旧备份迁移失败，继续使用原件。" + e.GetType().Name); }
                 }
                 if (failure != null) Log.Info("已改用同号原生回放，保留原备份。");
                 else Log.Info(backup ? "正在只读打开独立备份。" : "正在只读打开原生回放。");
@@ -296,7 +366,7 @@ namespace ReplayByCodeMod
                     : "游戏未能读取这份回放。");
                 return;
             }
-            if (!Ready() || owner != GameLogicManager.inst.replay)
+            if (owner == null || owner != ReadyReplay())
             {
                 Fail("当前游戏状态已改变，请回到大厅后重试。");
                 return;
@@ -317,7 +387,7 @@ namespace ReplayByCodeMod
             if (LocalReplays.Archived(code)) return true;
             try
             {
-                var game = GameLogicManager.inst;
+                var game = CurrentGame();
                 return game != null && game.replay != null && game.replay.IsReplayCached(code);
             }
             catch (Exception) { return false; }
@@ -330,7 +400,7 @@ namespace ReplayByCodeMod
                 Feedback("号码和备注已保存，保留已有备份。", false);
                 return;
             }
-            if (!Ready())
+            if (ReadyReplay() == null)
             {
                 Feedback("号码和备注已保存。请回到大厅，点编辑再保存文件。", true);
                 return;
@@ -429,7 +499,7 @@ namespace ReplayByCodeMod
             }, out caption, 54, 21).name = "CancelLegacy";
             Button(pane, 256, 345, 364, "尝试播放", 0xFFCA56, 0x312407, delegate {
                 QueueMenu(delegate {
-                    if (!Ready() || GameLogicManager.inst.replay != source)
+                    if (source == null || ReadyReplay() != source)
                     {
                         ShowMain(code, false);
                         Feedback("当前状态已改变，请返回大厅后重试。", true);
@@ -453,36 +523,41 @@ namespace ReplayByCodeMod
             phase = Phase.Opening;
         }
 
-        private static bool Ready()
+        private static GameLogicManager CurrentGame()
         {
-            var g = GameLogicManager.inst;
+            return GameLogicManager.hasInstance ? GameLogicManager.inst : null;
+        }
+
+        private static ReplayLogic ReadyReplay()
+        {
+            var g = CurrentGame();
             if (g == null || g.match == null || g.room == null || g.replay == null ||
                 g.room.IsInRoom || (g.replay.Session != null && g.replay.Session.IsReplay))
-                return false;
+                return null;
             var m = g.match.matchData;
-            if (m != null && (m.InTeam || (int)m.MatchStatus != 0)) return false;
-            return g.match.CheckOperateForMatch();
+            if (m != null && (m.InTeam || (int)m.MatchStatus != 0)) return null;
+            return g.match.CheckOperateForMatch() ? g.replay : null;
         }
 
         // Queue actions for the next update. Only consume Escape when it is
         // directed at our editor so the underlying profile remains open.
         private void OnGuiKey(EventContext evt)
         {
-            if (disposed || evt == null || evt.inputEvent == null) return;
+            if (disposed || !enabled || evt == null || evt.inputEvent == null) return;
             if (evt.inputEvent.keyCode == KeyCode.Escape && panel != null && CanInteract())
             {
                 dismiss = true;
                 evt.StopPropagation();
                 return;
             }
-            if (evt.inputEvent.keyCode == KeyCode.R && CanOpen &&
+            if (openKey != KeyCode.None && evt.inputEvent.keyCode == openKey && CanOpen &&
                 !evt.inputEvent.ctrlOrCmd && !evt.inputEvent.alt && !evt.inputEvent.shift && ShortcutAllowed())
                 guiRequested = true;
         }
 
         private void OnLauncherClicked()
         {
-            if (!disposed && CanOpen)
+            if (enabled && !disposed && CanOpen)
                 clicked = true;
         }
 
@@ -503,7 +578,6 @@ namespace ReplayByCodeMod
                 if (next == null || next.isDisposed) return;
                 next.onKeyDown.AddCapture(OnGuiKey);
                 stage = next;
-                Log.Info("FairyGUI 键盘事件已绑定。");
             }
             catch (Exception e)
             {
@@ -513,31 +587,34 @@ namespace ReplayByCodeMod
         }
 
         // A letter shortcut must never fire while typing in a game field or IME.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool Focused() { return Application.isFocused; }
+
         private static bool ShortcutAllowed()
         {
-            if (!Application.isFocused) return false;
-            var current = Stage.inst;
-            if (current != null && current.focus is InputTextField) return false;
-            var root = GRoot.inst;
-            return root == null || !(root.focus is GTextInput);
+            try { return Focused() && !FairyGuiHelper.IsAnyTextInputFocused(); }
+            catch (Exception) { return false; }
         }
 
         private bool PollKey()
         {
-            if (warnedInput) return false;
+            if (openKey == KeyCode.None || (warnedInput && DateTime.UtcNow < nextKeyPoll)) return false;
             try
             {
-                bool held = InputService.IsKeyHeld(KeyCode.R);
+                bool held = InputService.IsKeyHeld(openKey);
                 bool first = held && !wasHeld;
                 wasHeld = held;
-                return first && ShortcutAllowed() &&
+                bool trigger = first && ShortcutAllowed() &&
                        !InputService.IsKeyHeld(KeyCode.LeftControl) && !InputService.IsKeyHeld(KeyCode.RightControl) &&
                        !InputService.IsKeyHeld(KeyCode.LeftAlt) && !InputService.IsKeyHeld(KeyCode.RightAlt) &&
                        !InputService.IsKeyHeld(KeyCode.LeftShift) && !InputService.IsKeyHeld(KeyCode.RightShift);
+                warnedInput = false;
+                return trigger;
             }
             catch (Exception e)
             {
-                Log.Warn("SDK 按键检测不可用：" + e.GetType().Name);
+                if (!warnedInput) Log.Warn("SDK 快捷键 " + openKey + " 读取失败，稍后重试。仍可点击入口。" + e.GetType().Name);
+                nextKeyPoll = DateTime.UtcNow.AddSeconds(2);
                 warnedInput = true;
                 return false;
             }
@@ -564,6 +641,7 @@ namespace ReplayByCodeMod
 
         private static UI.HomePanel Home()
         {
+            if (!UI.UIManager.hasInstance) return null;
             var ui = UI.UIManager.inst;
             var current = ui == null ? null : ui.currentPanel;
             return current is UI.HomePanel && current.IsOpen() ? (UI.HomePanel)current : null;
@@ -633,9 +711,6 @@ namespace ReplayByCodeMod
             }
             RefreshEntryPrompt();
             LayoutEditor();
-            if (++editorFrames == 12)
-                Log.Info("输入层已保持 12 帧，挂载状态 " + panel.onStage +
-                         "，宽高 " + panel.width + "×" + panel.height);
         }
 
         private void FocusInput()
@@ -650,6 +725,7 @@ namespace ReplayByCodeMod
         {
             var old = launcher;
             launcher = null;
+            launcherTitle = null;
             if (old == null || old.isDisposed) return;
             old.RemoveFromParent();
             old.Dispose();
@@ -662,13 +738,11 @@ namespace ReplayByCodeMod
             if (content == null) return;
             if (launcher == null)
             {
-                GTextField title;
-                launcher = Button(content, 0, 0, 218, TouchMode ? "回放功能增强" : "回放功能增强  R", 0x66E0C3, 0x102E34,
-                                  OnLauncherClicked, out title, 48, 20);
+                launcher = Button(content, 0, 0, 218, LauncherText, 0x66E0C3, 0x102E34,
+                                  OnLauncherClicked, out launcherTitle, 48, 20);
                 launcher.name = "ReplayByCodeLauncher";
                 launcher.sortingOrder = 100;
                 launcher.touchable = content.touchableChildes;
-                Log.Info("已在个人信息页顶部添加回放按钮。");
             }
             float width = content.width > 0f ? content.width : GRoot.inst.width;
             float x = Math.Max(0f, (width - launcher.width) * 0.5f);
@@ -712,8 +786,6 @@ namespace ReplayByCodeMod
                 return;
             }
 
-            Log.Info("请求打开：" + (click ? "按钮" : gui ? "FairyGUI R" : "SDK R")
-                + "，前台窗口 " + (front == null ? "无" : front.GetType().Name));
             if (!click && !ShortcutAllowed()) return;
             if (click && (content == null || launcher == null || launcher.parent != content)) return;
             UI.HomePanel lobby = front == null && !click ? Home() : null;
@@ -779,7 +851,6 @@ namespace ReplayByCodeMod
                 Close();
                 return;
             }
-            editorFrames = 0;
             lastWidth = lastHeight = -1f;
             panel = new GComponent();
             panel.name = "ReplayByCodeEditor";
@@ -789,9 +860,12 @@ namespace ReplayByCodeMod
             backdrop.touchable = false;
             panel.AddChild(backdrop);
             host.AddChild(panel);
-            Log.Info("输入层已添加到 " + host.GetType().Name + "，宿主层级 " + host.sortingOrder);
             pageIndex = 0;
-            try { saved = new Bookmarks(); }
+            try
+            {
+                saved = Bookmarks.Open();
+                if (saved == null) Log.Warn("收藏数据格式有误，已停用本次编辑。请检查 data/bookmarks.txt，原件未改动。");
+            }
             catch (Exception e)
             {
                 saved = null;
@@ -882,6 +956,7 @@ namespace ReplayByCodeMod
             GComponent old = panel;
             panel = pane = host = menu = null;
             menuAction = null;
+            refreshList = null;
             saved = null;
             backdrop = null;
             hint = playText = entryPrompt = null;
@@ -900,16 +975,45 @@ namespace ReplayByCodeMod
             HidePanel();
         }
 
+        public override void OnSceneLoaded(Scene scene, LoadSceneMode mode) { ClearScene(); }
+        public override void OnSceneUnloaded(Scene scene) { ClearScene(); }
+
+        // Native operations cannot be cancelled here. Observe their result once,
+        // without retaining scene objects or entering playback in another scene.
+        private static void Discard<T>(UniTask<T>.Awaiter task)
+        {
+            Action consume = delegate
+            {
+                try { task.GetResult(); }
+                catch (Exception) { /* A discarded operation has no remaining UI. */ }
+            };
+            if (task.IsCompleted) consume();
+            else task.OnCompleted(consume);
+        }
+
+        private void ClearScene()
+        {
+            try
+            {
+                if (phase == Phase.Loading) Discard<LoadResult>(load);
+                if (phase == Phase.Opening) Discard<bool>(show);
+            }
+            catch (Exception e) { Log.Warn("切场时释放回放请求失败，阶段 " + phase + " / " + e.GetType().Name); }
+            ResetRequest();
+            lastSaveNotice = null;
+            lastSaveError = false;
+            clicked = guiRequested = wasHeld = warnedInput = false;
+            listenerDelay = scanDelay = lastRootChildren = 0;
+            try { RemoveListener(); } catch (Exception e) { Log.Warn("解绑键盘事件失败 " + e.GetType().Name); }
+            try { RemoveActions(); } catch (Exception e) { Log.Warn("移除战绩按钮失败 " + e.GetType().Name); }
+            try { RemoveLauncher(); } catch (Exception e) { Log.Warn("移除回放入口失败 " + e.GetType().Name); }
+            try { Close(); } catch (Exception e) { Log.Warn("关闭回放面板失败 " + e.GetType().Name); }
+        }
+
         public override void OnUnload()
         {
             disposed = true;
-            ResetRequest();
-            try { RemoveListener(); }
-            finally
-            {
-                try { RemoveActions(); RemoveLauncher(); }
-                finally { Close(); }
-            }
+            ClearScene();
         }
     }
 }

@@ -8,13 +8,13 @@
 
 ## 安装与更新
 
-当前版本为 **[v0.1.9](https://github.com/Nqxall/ReplayByCodeMod/releases/tag/v0.1.9)**，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.6.1 构建。模组清单沿用 SDK 4.2.1。
+本包为 **v0.1.10**，面向 .NET Standard 2.0，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) SDK 4.6.1 构建。
 
 **Windows 安装步骤**
 
 1. 完全退出游戏，确认已安装 CesiumLoader。
-2. 下载 [`ReplayByCodeMod-0.1.9.zip`](https://github.com/Nqxall/ReplayByCodeMod/releases/download/v0.1.9/ReplayByCodeMod-0.1.9.zip)。带 `-source` 的压缩包供开发者使用。
-3. 解压后把整个 `ReplayByCodeMod` 文件夹放进游戏目录下的 `AstralParty_ModLoader\mods\`。更新时覆盖同名文件即可。
+2. 使用 `ReplayByCodeMod-0.1.10.zip` 安装包。可在[项目发布页](https://github.com/Nqxall/ReplayByCodeMod/releases)查看已发布版本。带 `-source` 的压缩包供开发者使用。
+3. 解压后把整个 `ReplayByCodeMod` 文件夹放进游戏目录下的 `AstralParty_ModLoader\mods\`。升级时保留已有的 `data` 目录和自定义 `config.json`，覆盖其他同名文件。
 4. 重启游戏。在大厅按 **R**，或点击个人信息页顶部的 **回放功能增强  R**。
 
 **Android 触屏适配** 需要能加载此模组的安卓游戏客户端和 CesiumLoader。安装包是模组 ZIP，按所用加载器的方式导入。打开个人信息页，点顶部的 **回放功能增强** → **粘贴** → **打开回放**。面板不会主动弹出软键盘，点输入框可手动填写，右上角可关闭。触屏流程已做模拟测试，尚未在 Android 设备上验证加载和剪贴板行为。
@@ -31,7 +31,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.dll
 AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 ```
 
-在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.1.9 已就绪`，可以确认加载的版本。
+在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.1.10 已就绪`，可以确认加载的版本。
 
 </details>
 
@@ -48,9 +48,19 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 进入原生结算界面后，点击游戏自带的 **播放**。倍速、暂停和回合跳转都使用游戏原有的控件。
 
 - **粘贴** 只填入对局码，保留开头的零，不会自动发起下载或播放。请复制一串纯数字，前后空白会自动去掉。内容无效或读取失败时保留原输入。
-- **R** 在大厅和个人信息页生效。聊天或填备注时输入字母 R 不会唤起面板。
-- **Esc** 关闭面板。已确认的下载和备份可以继续完成，请保持游戏运行。
+- 默认快捷键 **R** 在大厅和个人信息页生效。聊天或填备注时输入字母 R 不会唤起面板。
+- **Esc** 关闭面板。已确认的下载和备份可在同一场景继续完成。切换场景、停用或卸载模组会清理待处理请求，建议等到备份完成再离开大厅。
 - 如果正在组队、匹配、房间或对局中，请先回到大厅。
+
+## 设置
+
+可在工具箱或模组目录下的 `config.json` 中修改。加载器重载配置后生效。
+
+| 设置 | 默认值 | 用途 |
+| --- | --- | --- |
+| `Enabled` | `true` | 设为 `false` 立即关闭模组面板、移除入口并停用快捷键 |
+| `OpenPanelKey` | `"R"` | 可改为 `"F6"` 等单键。设为 `"None"` 只使用按钮 |
+| `PageSize` | `4` | 收藏及本地回放每页显示 1 到 4 条 |
 
 ## 收藏与备份
 
@@ -68,7 +78,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 | **编辑** | 修改备注，或为之前只存过号码的对局补存文件 |
 | **删除** | 二次确认后仅移除收藏和备注，原生文件与独立备份都会保留 |
 
-同一号码再次保存会更新备注并置顶。已保存列表每页显示 4 条，标有「本地」表示找到了文件。原生保存达到上限或下载失败时，号码和备注仍会保留。
+同一号码再次保存会更新备注并置顶。已保存列表默认每页显示 4 条，标有「本地」表示找到了文件。原生保存达到上限或下载失败时，号码和备注仍会保留。
 
 **只有号码、没有任何本地副本，而服务器又已移除回放时，无法还原对局。** 有独立备份后，可以直接从本机读取这份文件，游戏本身仍需正常启动。
 
@@ -84,7 +94,16 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 
 ## 文件位置与隐私
 
-回放目录位于游戏的 `Application.persistentDataPath` 下。以下为 Windows 路径。按 **Win + R**，粘贴下面的路径即可打开相应目录。
+**请保留模组目录下的 `data` 文件夹。** 从 v0.1.10 开始，新收藏、备注和独立备份都放在这里。卸载或重装前请把它复制到安全位置。
+
+```text
+AstralParty_ModLoader\mods\ReplayByCodeMod\data\bookmarks.txt
+AstralParty_ModLoader\mods\ReplayByCodeMod\data\Replays\对局码.replay
+```
+
+首次打开列表时，如果没有新收藏文件，模组会读取旧版自己的 PlayerPrefs 记录并复制有效收藏。之后的编辑只写入新文件。列表损坏时会暂停编辑并保留原件，仍能手动输入号码观看。
+
+旧备份仍会显示在「本地回放」里。选择一份旧备份观看时，模组会在通过预检后将它复制到新目录，保留旧文件。相同号码优先使用新目录中的副本。迁移失败时仍可尝试播放原件。
 
 **游戏原生保存目录**
 
@@ -92,7 +111,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 %USERPROFILE%\AppData\LocalLow\feimo\吉星派对\Temp\Replay
 ```
 
-**模组独立备份目录**
+**v0.1.9 及更早版本的独立备份目录（只读）**
 
 ```text
 %USERPROFILE%\AppData\LocalLow\feimo\吉星派对\ReplayByCodeMod\Replays
@@ -100,7 +119,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 
 原生文件按 `对局码\对局码` 存放，独立备份命名为 `对局码.replay`。如果之前把原生回放移到了别处，可将与号码文件夹同名的数字文件**复制**到备份目录，给副本加上 `.replay` 后缀，再重新打开本地列表。请保留原件，避免覆盖同名文件。
 
-- 对局码和备注使用游戏本机偏好设置保存。同一设备的同一游戏配置下，多个游戏账号会共用这份列表。
+- 使用同一模组目录的多个游戏账号会共用这份列表。
 - 模组不上传收藏、备注或本地回放。需要下载时调用游戏原生功能。模组仅在点 **粘贴** 时读取系统剪贴板，点 **复制对局码** 时写入。不会记录剪贴板原文。
 - 原始回放可能包含玩家标识。提交问题时建议提供游戏版本、模组版本和复现步骤。请先遮住对局码、UID、昵称及本机路径，再分享截图或相关日志片段。
 - 两份文件都在同一台设备上。重装或清理游戏数据之前，请把重要回放另存到其他位置。
@@ -110,15 +129,14 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 | 权限 | 用途 |
 | --- | --- |
 | `ReadGameState` | 读取当前页面、选中的对局码及游戏状态 |
-| `GameActions` | 调用游戏原生回放加载、保存和播放功能 |
 | `Input`、`UI` | 处理快捷键和面板交互 |
-| `FileSystem` | 在模组目录之外读取游戏保存的回放，创建并读取独立备份 |
+| `FileSystem` | 只读访问游戏原生 `Temp/Replay` 和旧版独立备份。模组自己的新文件只写入模组目录 |
 
-退出游戏后，移除 `mods\ReplayByCodeMod` 文件夹即可卸载。独立备份和收藏会保留。
+模组通过游戏原生接口请求回放和展示结算，不申请投骰、移动或出牌等对局操作权限。选择「保存并下载」时由游戏管理原生缓存。
 
 ## 从源码构建
 
-构建需要 Windows、PowerShell 7、.NET Framework 4.8、CesiumLoader SDK 和 [AstralParty.Toys](https://github.com/higashitaniyume/AstralParty.Toys) 的本机游戏引用。请将命令中的路径替换为自己的安装位置。
+构建需要 Windows、PowerShell 7、CesiumLoader SDK 和 [AstralParty.Toys](https://github.com/higashitaniyume/AstralParty.Toys) 的本机游戏引用。脚本首次运行会从 NuGet 获取并校验 NETStandard.Library 2.0.3。请将命令中的路径替换为自己的安装位置。
 
 ```powershell
 .\package.ps1 -Game 'D:\游戏目录' -Toys 'D:\AstralParty.Toys'

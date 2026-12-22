@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using FairyGUI;
 using UnityEngine;
 using Account = UI.AccountInfoWindow;
@@ -29,7 +30,7 @@ namespace ReplayByCodeMod
             return NativeActions(view) && view.btn_ReplayPlay.onStage && view.btn_ReplayPlay.grayed;
         }
 
-        private float restoreCopy;
+        private long restoreCopy;
         private const string CopyLabel = "复制对局码";
 
         private static string ReadVisibleCode(GComponent content, out UI.UIAccountInfo_Com_FightInfo detail,
@@ -169,7 +170,6 @@ namespace ReplayByCodeMod
                            QueueWatch, out label, 52, 20).name = "WatchReplayCode";
                 }
                 content.AddChild(actions);
-                Log.Info("已添加对局详情按钮。");
             }
             if (displayedCode != code)
             {
@@ -177,7 +177,7 @@ namespace ReplayByCodeMod
                 if (copyText != null) copyText.text = CopyLabel;
                 restoreCopy = 0;
             }
-            else if (restoreCopy > 0f && Time.unscaledTime >= restoreCopy)
+            else if (restoreCopy != 0 && DateTime.UtcNow.Ticks >= restoreCopy)
             {
                 if (copyText != null) copyText.text = CopyLabel;
                 restoreCopy = 0;
@@ -198,6 +198,9 @@ namespace ReplayByCodeMod
             pendingCode = displayedCode;
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void CopyCode(string code) { GUIUtility.systemCopyBuffer = code; }
+
         // CheckEntry has already synchronized the visible owner, card and layout.
         private void HandleDetail(GComponent content)
         {
@@ -213,9 +216,9 @@ namespace ReplayByCodeMod
             {
                 try
                 {
-                    GUIUtility.systemCopyBuffer = code;
+                    CopyCode(code);
                     copyText.text = "已复制";
-                    restoreCopy = Time.unscaledTime + 1.6f;
+                    restoreCopy = DateTime.UtcNow.AddMilliseconds(1600).Ticks;
                 }
                 catch (Exception e)
                 {

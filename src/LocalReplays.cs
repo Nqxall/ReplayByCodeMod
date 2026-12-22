@@ -3,23 +3,24 @@ namespace ReplayByCodeMod
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Runtime.CompilerServices;
     using UnityEngine;
     using GameLogic.Replay;
+    using SdkPath = CesiumLoader.SDK.IO.Path;
 
     internal static class LocalReplays
     {
-        private static string Root
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static string GameData()
         {
-            get
-            {
-                string root = Application.persistentDataPath;
-                if (String.IsNullOrEmpty(root)) throw new IOException("Missing game data directory");
-                return root;
-            }
+            string root = Application.persistentDataPath;
+            if (String.IsNullOrEmpty(root)) throw new IOException("Missing game data directory");
+            return root;
         }
 
-        private static string NativeRoot { get { return Path.Combine(Root, "Temp", "Replay"); } }
-        private static string ArchiveRoot { get { return Path.Combine(Root, "ReplayByCodeMod", "Replays"); } }
+        private static string NativeRoot { get { return SdkPath.Combine(GameData(), "Temp", "Replay"); } }
+        private static string OldRoot { get { return SdkPath.Combine(GameData(), "ReplayByCodeMod", "Replays"); } }
+        private static string ArchiveRoot { get { return SdkPath.GetModDataPath("ReplayByCodeMod", "Replays"); } }
 
         private static string Valid(string code)
         {
@@ -27,21 +28,35 @@ namespace ReplayByCodeMod
             return code;
         }
 
-        private static string ArchivePath(string code) { return Path.Combine(ArchiveRoot, Valid(code) + ".replay"); }
-        private static string NativePath(string code) { return Path.Combine(NativeRoot, Valid(code), code); }
+        private static string ArchivePath(string code) { return SdkPath.Combine(ArchiveRoot, Valid(code) + ".replay"); }
+        private static string NativePath(string code) { return SdkPath.Combine(NativeRoot, Valid(code), code); }
+
+        private static string ExistingBackup(string code)
+        {
+            string path = ArchivePath(code);
+            if (File.Exists(path)) return path;
+            string old = SdkPath.Combine(OldRoot, code + ".replay");
+            return File.Exists(old) ? old : null;
+        }
 
         internal static bool Archived(string code)
         {
-            try { return File.Exists(ArchivePath(code)); }
+            try { return ExistingBackup(code) != null; }
             catch (Exception) { return false; }
         }
 
-        // Read only the two fixed, numeric-ID paths. The native cache manager
-        // also does cleanup on failure, which we do not want for legacy files.
+        // Only the numeric ID can vary. Both paths outside mods/ are read-only.
         internal static byte[] Read(string code, bool backup = true)
         {
-            string path = backup ? ArchivePath(code) : NativePath(code);
-            if (!File.Exists(path)) return null;
+            bool legacy;
+            return Read(code, backup, out legacy);
+        }
+
+        internal static byte[] Read(string code, bool backup, out bool legacy)
+        {
+            string path = backup ? ExistingBackup(code) : NativePath(code);
+            legacy = backup && path != null && path != ArchivePath(code);
+            if (path == null || !File.Exists(path)) return null;
             return ReplayLoader.LoadFromLocalFile(path);
         }
 
@@ -50,23 +65,17 @@ namespace ReplayByCodeMod
             if (bytes == null || bytes.Length == 0) throw new IOException("Empty replay");
             string file = ArchivePath(code);
             if (File.Exists(file)) return false;
-            Directory.CreateDirectory(ArchiveRoot);
+            SdkPath.EnsureDirectoryExists(ArchiveRoot);
             string temp = file + "." + Guid.NewGuid().ToString("N") + ".part";
-            bool created = false;
             try
             {
-                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    created = true;
-                    stream.Write(bytes, 0, bytes.Length);
-                }
+                File.WriteAllBytes(temp, bytes);
                 File.Move(temp, file);
-                created = false;
                 return true;
             }
             finally
             {
-                if (created) try { File.Delete(temp); } catch (IOException) { }
+                try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
             }
         }
 
@@ -77,16 +86,17 @@ namespace ReplayByCodeMod
             {
                 foreach (string dir in Directory.GetDirectories(NativeRoot))
                 {
-                    string code = Path.GetFileName(dir);
+                    string code = SdkPath.GetFileName(dir);
                     if (Rules.Parse(code) == code && File.Exists(NativePath(code))) codes.Add(code);
                 }
             }
-            if (Directory.Exists(ArchiveRoot))
+            foreach (string root in new[] { ArchiveRoot, OldRoot })
             {
-                foreach (string file in Directory.GetFiles(ArchiveRoot, "*.replay"))
+                if (!Directory.Exists(root)) continue;
+                foreach (string file in Directory.GetFiles(root, "*.replay"))
                 {
-                    string code = Path.GetFileNameWithoutExtension(file);
-                    if (Rules.Parse(code) == code && File.Exists(ArchivePath(code))) codes.Add(code);
+                    string code = SdkPath.GetFileNameWithoutExtension(file);
+                    if (Rules.Parse(code) == code && File.Exists(SdkPath.Combine(root, code + ".replay"))) codes.Add(code);
                 }
             }
             var list = new List<string>(codes);
@@ -101,9 +111,9 @@ namespace ReplayByCodeMod
         {
             try
             {
-                bool backup = Archived(code);
-                string path = backup ? ArchivePath(code) : NativePath(code);
-                return (backup ? "备份  " : "原生  ") + File.GetLastWriteTime(path).ToString("yy-MM-dd HH:mm");
+                string backup = ExistingBackup(code);
+                return (backup != null ? "备份  " : "原生  ") +
+                    File.GetLastWriteTime(backup ?? NativePath(code)).ToString("yy-MM-dd HH:mm");
             }
             catch (Exception) { return "本地回放"; }
         }

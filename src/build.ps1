@@ -7,19 +7,43 @@ param(
 $ErrorActionPreference = 'Stop'
 $sdk = Join-Path $Game 'AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll'
 $proto = Join-Path $Toys 'Protocol'
-$std = Get-ChildItem "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\netstandard\*\netstandard.dll" |
-    Where-Object { [Reflection.AssemblyName]::GetAssemblyName($_.FullName).Version -eq [Version]'2.0.0.0' } |
-    Select-Object -First 1
-if (!$std) { throw 'Missing .NET Framework netstandard 2.0 facade' }
-$refs = @($std.FullName, $sdk)
-foreach ($name in 'mscorlib','System','System.Core','UnityEngine.CoreModule','UniTask','Google.Protobuf.Runtime','AstralParty.Runtime'){
-    $refs += Join-Path $proto "$name.dll"
+$project = ([xml](Get-Content -LiteralPath "$PSScriptRoot\ReplayByCodeMod.csproj" -Raw)).Project
+if ($project.PropertyGroup.TargetFramework -cne 'netstandard2.0') { throw 'Expected netstandard2.0' }
+$version = $project.PropertyGroup.Version
+$cache = [IO.Directory]::CreateDirectory("$PSScriptRoot\..\obj").FullName
+$package = Join-Path $cache 'netstandard.library.2.0.3.nupkg'
+if (!(Test-Path -LiteralPath $package)) {
+    Invoke-WebRequest -Uri 'https://api.nuget.org/v3-flatcontainer/netstandard.library/2.0.3/netstandard.library.2.0.3.nupkg' -OutFile $package
+}
+if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ne '3EB87644F79BCFFB3C0331DBDAC3C7837265F2CDF58A7BFD93E431776F77C9BA') {
+    throw 'Unexpected NETStandard.Library package. Restore version 2.0.3 from NuGet.'
+}
+# Use Microsoft's reference contract and its forwarding facades only. The
+# game BCL targets the desktop CLR and must never be used as our core library.
+$refs = @($sdk)
+$zip = [IO.Compression.ZipFile]::OpenRead($package)
+try {
+    foreach ($entry in $zip.Entries | Where-Object FullName -Match '^build/netstandard2.0/ref/[^/]+\.dll$' | Sort-Object Name) {
+        $path = Join-Path $cache $entry.Name
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $path, $true)
+        $refs += $path
+    }
+} finally { $zip.Dispose() }
+foreach ($name in $project.ItemGroup.Reference.Include) {
+    if ($name -notin 'CesiumLoader.SDK','UnityEngine.IMGUIModule') { $refs += Join-Path $proto "$name.dll" }
 }
 $metadata = [Microsoft.CodeAnalysis.MetadataReference[]] @(
     foreach ($path in $refs) { [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Get-Item -LiteralPath $path).FullName) }
 )
 $trees = [Microsoft.CodeAnalysis.SyntaxTree[]] @(
-    foreach ($item in 'Rules.cs','ReplayByCodeMod.cs','Profile.cs','SavedPanel.cs','Bookmarks.cs','LocalReplays.cs') {
+    $attributes = @"
+[assembly: System.Runtime.Versioning.TargetFramework(".NETStandard,Version=v2.0", FrameworkDisplayName = ".NET Standard 2.0")]
+[assembly: System.Reflection.AssemblyVersion("$version.0")]
+[assembly: System.Reflection.AssemblyFileVersion("$version.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("$version")]
+"@
+    [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($attributes, $null, 'AssemblyInfo.g.cs')
+    foreach ($item in $project.ItemGroup.Compile.Include) {
         $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $item))
         [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source, $null, $item)
     }
@@ -48,6 +72,16 @@ namespace UnityEngine {
     $metadata += $gui.ToMetadataReference()
 }
 $compile = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('ReplayByCodeMod', $trees, [Microsoft.CodeAnalysis.MetadataReference[]]$metadata, $options)
+$analyzer = "$PSScriptRoot\..\refs\CesiumLoader.Analyzers.dll"
+if (Test-Path -LiteralPath $analyzer) {
+    $assembly = [Reflection.Assembly]::LoadFrom((Get-Item -LiteralPath $analyzer).FullName)
+    $rule = $assembly.CreateInstance('CesiumLoader.Analyzers.CesiumModAnalyzer')
+    $rules = [Collections.Immutable.ImmutableArray]::Create[Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer]($rule)
+    $check = [Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzerExtensions]::WithAnalyzers($compile, $rules, $null, [Threading.CancellationToken]::None)
+    $issues = $check.GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult()
+    if ($issues.Length) { $issues | ForEach-Object { $_.ToString() }; throw 'CesiumModAnalyzer reported issues' }
+    Write-Output 'CesiumModAnalyzer passed.'
+} else { Write-Warning 'Optional CesiumLoader.Analyzers.dll missing from refs. See BUILD.txt.' }
 $buffer = [IO.MemoryStream]::new()
 try {
     $result = $compile.Emit($buffer)
@@ -56,6 +90,9 @@ try {
     $outDir = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($Out)).FullName
     $dll = Join-Path $outDir 'ReplayByCodeMod.dll'
     [IO.File]::WriteAllBytes($dll, $buffer.ToArray())
+    $releaseDir = [IO.Directory]::CreateDirectory("$PSScriptRoot\bin\Release\netstandard2.0").FullName
+    Copy-Item -LiteralPath $dll -Destination $releaseDir -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ReplayByCodeMod.json') -Destination $outDir -Force
+    Copy-Item -LiteralPath "$PSScriptRoot\config.json","$PSScriptRoot\..\README.md" -Destination $outDir -Force
     Write-Output "Built $dll ($($buffer.Length) bytes)"
 } finally { $buffer.Dispose() }

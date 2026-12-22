@@ -2,40 +2,63 @@ namespace ReplayByCodeMod
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
+    using System.Runtime.CompilerServices;
     using System.Text;
     using UnityEngine;
+    using SdkPath = CesiumLoader.SDK.IO.Path;
     using Entry = System.Collections.Generic.KeyValuePair<string, string>;
 
-    // One local, mod-specific preference. Never touch the game's replay files.
+    // PlayerPrefs is read once for upgrades. All changes stay in the mod's data folder.
     internal sealed class Bookmarks
     {
         private const string Key = "ReplayByCodeMod.Bookmarks.v1";
         private const string Empty = "v1\n.";
+        private readonly string path = SdkPath.GetModDataPath("ReplayByCodeMod", "bookmarks.txt");
         private string snapshot;
         private List<Entry> entries = new List<Entry>();
 
-        internal Bookmarks()
+        private Bookmarks() { }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static string LegacyBookmarks() { return PlayerPrefs.GetString(Key, Empty); }
+
+        internal static Bookmarks Open()
         {
-            snapshot = PlayerPrefs.GetString(Key, Empty);
-            // Require the final marker too, so a truncated record is never
-            // mistaken for a shorter list and overwritten on the next save.
+            var list = new Bookmarks();
+            string path = list.path;
+            // Recover a previous snapshot after an interrupted rename. Never
+            // replace a present file, even if its contents are malformed.
+            if (!File.Exists(path) && File.Exists(path + ".previous"))
+                File.Move(path + ".previous", path);
+            bool legacy = !File.Exists(path);
+            list.snapshot = legacy ? LegacyBookmarks() : File.ReadAllText(path);
+            if (!list.ParseSnapshot()) return null;
+            if (legacy && list.snapshot != Empty) list.WriteSnapshot(list.snapshot, false);
+            return list;
+        }
+
+        private bool ParseSnapshot()
+        {
+            // Require the final marker so a truncated file cannot become an empty list.
+            if (String.IsNullOrEmpty(snapshot)) return false;
             string[] lines = snapshot.Split('\n');
             if (lines.Length < 2 || lines[0] != "v1" || lines[lines.Length - 1] != ".")
-                throw new FormatException("Invalid bookmark list");
+                return false;
             var seen = new HashSet<string>();
             for (int i = 1; i < lines.Length - 1; ++i)
             {
                 int split = lines[i].IndexOf('\t');
-                if (split < 1) throw new FormatException("Invalid bookmark entry");
+                if (split < 1) return false;
                 string code = lines[i].Substring(0, split);
                 string note = lines[i].Substring(split + 1);
                 if (Rules.Parse(code) != code || !seen.Add(code) || !ValidNote(note))
-                    throw new FormatException("Invalid bookmark data");
+                    return false;
                 entries.Add(new Entry(code, note));
             }
 
             // v1 used an empty note for unnamed entries. Number those oldest
-            // first in memory; opening the list never writes preferences.
+            // first in memory without changing the old preference.
             var used = new HashSet<string>();
             foreach (Entry entry in entries) used.Add(entry.Value);
             int next = 1;
@@ -44,6 +67,7 @@ namespace ReplayByCodeMod
                 if (!String.IsNullOrWhiteSpace(entries[i].Value)) continue;
                 entries[i] = new Entry(entries[i].Key, TakeUnusedName(used, ref next));
             }
+            return true;
         }
 
         private static string TakeUnusedName(HashSet<string> used, ref int next)
@@ -120,28 +144,52 @@ namespace ReplayByCodeMod
 
         private void Commit(List<Entry> updated)
         {
-            if (PlayerPrefs.GetString(Key, Empty) != snapshot)
+            bool exists = File.Exists(path);
+            if ((exists ? File.ReadAllText(path) : Empty) != snapshot || (!exists && File.Exists(path + ".previous")))
                 throw new InvalidOperationException("Bookmarks changed, reload first");
             var data = new StringBuilder("v1\n");
             foreach (var entry in updated)
                 data.Append(entry.Key).Append('\t').Append(entry.Value).Append('\n');
             string next = data.Append('.').ToString();
             if (snapshot == next) return;
-            PlayerPrefs.SetString(Key, next);
-            try
-            {
-                if (PlayerPrefs.GetString(Key, Empty) != next)
-                    throw new InvalidOperationException("Bookmark write failed");
-                PlayerPrefs.Save();
-            }
-            catch
-            {
-                // Restore the in-memory preference before Unity's next auto-save.
-                PlayerPrefs.SetString(Key, snapshot);
-                throw;
-            }
+            WriteSnapshot(next, exists);
             snapshot = next;
             entries = updated;
+        }
+
+        private void WriteSnapshot(string next, bool replace)
+        {
+            SdkPath.EnsureDirectoryExists(SdkPath.GetModDataDirectory("ReplayByCodeMod"));
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".part";
+            string previous = path + ".previous";
+            try
+            {
+                File.WriteAllText(temp, next);
+                if (File.ReadAllText(temp) != next) throw new IOException("Bookmark verification failed");
+                if (replace)
+                {
+                    if (File.ReadAllText(path) != snapshot) throw new InvalidOperationException("Bookmarks changed");
+                    if (File.Exists(previous)) File.Delete(previous);
+                    File.Move(path, previous);
+                }
+                try { File.Move(temp, path); }
+                catch
+                {
+                    if (replace && !File.Exists(path)) File.Move(previous, path);
+                    throw;
+                }
+                // A completed deletion must not leave the old note in a second file.
+                if (replace)
+                {
+                    try { File.Delete(previous); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
+            }
         }
     }
 }

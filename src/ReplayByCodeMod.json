@@ -1,15 +1,14 @@
 {
   "id": "ReplayByCodeMod",
   "name": "回放功能增强",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "author": "Nyxal",
   "description": "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。",
-  "permissions": 451,
-  "sdkVersion": "4.2.1",
+  "permissions": 449,
+  "sdkVersion": "4.6.1",
   "platforms": [
     "windows",
     "android"
   ],
-  "dependencies": [],
-  "enabled": true
+  "dependencies": []
 }

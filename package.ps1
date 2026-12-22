@@ -22,7 +22,7 @@ foreach ($script in 'build.ps1','test.ps1','tests\BookmarksCheck.ps1','tests\flo
     if ($LASTEXITCODE -ne 0) { throw "Failed: $script" }
 }
 
-# Only ship the two player-facing files. Never recursively zip a game directory.
+# Whitelist distribution files. Never copy player data or game assemblies.
 $id = $manifest.id
 $release = "$id-$($manifest.version).zip"
 $dist = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'dist')).FullName
@@ -31,8 +31,7 @@ $buffer = [IO.MemoryStream]::new()
 try {
     $zip = [IO.Compression.ZipArchive]::new($buffer, [IO.Compression.ZipArchiveMode]::Create, $true)
     try {
-        foreach ($extension in 'dll','json') {
-            $name = "$id.$extension"
+        foreach ($name in "$id.dll","$id.json","config.json","README.md") {
             $entry = $zip.CreateEntry("$id/$name", [IO.Compression.CompressionLevel]::Optimal)
             $entry.LastWriteTime = [DateTimeOffset]::new(2026,12,22,0,0,0,[TimeSpan]::Zero)
             $data = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot "$id\$name"))

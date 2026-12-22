@@ -1,11 +1,13 @@
 using System;
+using System.Runtime.CompilerServices;
 using FairyGUI;
 
 namespace ReplayByCodeMod
 {
     public sealed partial class ReplayController
     {
-        private const int PageSize = 4;
+        private int PageSize = 4;
+        private EventCallback0 refreshList;
         private Bookmarks saved;
         private int pageIndex;
         private GComponent menu;
@@ -32,6 +34,7 @@ namespace ReplayByCodeMod
             playText = hint = entryPrompt = null;
             input = null;
             menuAction = null;
+            refreshList = null;
             submit = false;
             pane = new GComponent();
             pane.name = "ReplayByCodeForm";
@@ -97,6 +100,7 @@ namespace ReplayByCodeMod
             int pages = Math.Max(1, (count + PageSize - 1) / PageSize);
             pageIndex = Math.Max(0, Math.Min(pageIndex, pages - 1));
             Form("回放功能增强", count == 0 ? 382 : 346 + 76 * Math.Min(count, PageSize));
+            refreshList = delegate { ShowMain(input.text, false); };
             EntryBox(78, "输入对局码", code, 128, 27, QueuePlay, 456);
             hint = Label(pane, 32, 139, 588, 48, count == 0 ? "输入或粘贴对局码，再点「打开回放」。" : Help, 18, 0xCFDAEE, false, false);
             hint.singleLine = false;
@@ -148,6 +152,7 @@ namespace ReplayByCodeMod
 
         // Use the same Unity IMGUI paste path that FairyGUI uses for Ctrl+V.
         // Inspect the clipboard only on an explicit click and never log its contents.
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static string ReadClipboardCode()
         {
             var editor = new UnityEngine.TextEditor { text = String.Empty, multiline = true };
@@ -208,7 +213,9 @@ namespace ReplayByCodeMod
         private void ShowLocal(System.Collections.Generic.List<string> codes, int page, string original)
         {
             int pages = Math.Max(1, (codes.Count + PageSize - 1) / PageSize);
-            Form("本地回放", codes.Count == 0 ? 300 : 526);
+            page = Math.Max(0, Math.Min(page, pages - 1));
+            Form("本地回放", codes.Count == 0 ? 300 : 222 + 76 * PageSize);
+            refreshList = delegate { ShowLocal(codes, page, original); };
             Label(pane, 32, 72, 586, 38, "原生保存和独立备份  ·  共 " + codes.Count + " 局", 19, 0xBBCEE9, false, false);
             menu = new GComponent();
             menu.SetSize(652, pane.height);
@@ -224,7 +231,7 @@ namespace ReplayByCodeMod
                 SavedRow(i % PageSize, code, note, delegate { ShowLocal(codes, page, original); });
             }
             GTextField label;
-            int y = codes.Count == 0 ? 217 : 440;
+            int y = codes.Count == 0 ? 217 : 136 + 76 * PageSize;
             Button(pane, 32, y, 156, "返回", 0x334766, 0xEDF4FF,
                    delegate { QueueMenu(delegate { ShowMain(original, false); }); }, out label, 52, 20).name = "BackLocal";
             if (pages <= 1) return;

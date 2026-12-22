@@ -4,7 +4,6 @@ namespace UnityEngine {
         public float x,y;
         public Vector2(float a,float b){x=a;y=b;}
     }
-    public static class Time { public static float unscaledTime; }
     public class TextEditor {
         public string text {get;set;}
         public bool multiline;
@@ -28,18 +27,71 @@ namespace UnityEngine {
         }}
     }
     public struct Color { public Color(float r,float g,float b,float a){} }
-    public enum KeyCode { F6, Escape, R, LeftShift, RightShift, LeftControl, RightControl, LeftAlt, RightAlt }
+    public enum KeyCode { None, F6, Escape, R, LeftShift, RightShift, LeftControl, RightControl, LeftAlt, RightAlt }
     public static class PlayerPrefs {
-        public static string value;
-        public static bool broken;
-        public static string GetString(string key,string fallback)=>value??fallback;
-        public static void SetString(string key,string data){value=data;}
-        public static void Save(){ if(broken)throw new System.Exception(); }
+        public static string legacy;
+        public static string GetString(string key,string fallback){
+            if(key!="ReplayByCodeMod.Bookmarks.v1") throw new System.Exception("unexpected preference");
+            return legacy??fallback;
+        }
     }
     public static class Application {
         public static bool isFocused = true;
         public static bool isMobilePlatform;
         public static string persistentDataPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(),"ReplayByCodeTest-"+System.Guid.NewGuid().ToString("N"));
+    }
+}
+namespace CesiumLoader.SDK.IO {
+    public static class Path {
+        public static string Combine(params string[] p)=>System.IO.Path.Combine(p);
+        public static string GetFileName(string p)=>System.IO.Path.GetFileName(p);
+        public static string GetFileNameWithoutExtension(string p)=>System.IO.Path.GetFileNameWithoutExtension(p);
+        public static string GetModDataDirectory(string id){
+            if(id!="ReplayByCodeMod")throw new System.Exception("invalid mod path");
+            return Combine(UnityEngine.Application.persistentDataPath,"mods",id,"data");
+        }
+        public static string GetModDataPath(string id,string file)=>Combine(GetModDataDirectory(id),file);
+        public static string EnsureDirectoryExists(string path){
+            if(TestFiles.Fail)throw new System.IO.IOException("simulated read-only disk");
+            return System.IO.Directory.CreateDirectory(path).FullName;
+        }
+    }
+}
+public static class TestFiles {
+    public static bool Fail;
+    public static string Path=>CesiumLoader.SDK.IO.Path.GetModDataPath("ReplayByCodeMod","bookmarks.txt");
+    public static string Contents {
+        get=>System.IO.File.Exists(Path)?System.IO.File.ReadAllText(Path):null;
+        set{
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path));
+            System.IO.File.Delete(Path+".previous");
+            if(value==null)System.IO.File.Delete(Path);
+            else System.IO.File.WriteAllText(Path,value);
+        }
+    }
+}
+namespace UnityEngine.SceneManagement {
+    public struct Scene {}
+    public enum LoadSceneMode {Single,Additive}
+}
+namespace CesiumLoader.SDK.Configuration {
+    public class ModConfigDefaultsAttribute:System.Attribute {}
+    public class ConfigDoc { public static ConfigDoc Of(string text)=>new ConfigDoc(); }
+    public class ModConfig {
+        public bool enabled=true;
+        public string key="R";
+        public int size=4;
+        public bool SetDefault<T>(string key,T value,ConfigDoc doc)=>true;
+        public bool GetBool(string name,bool fallback)=>enabled;
+        public int GetInt(string name,int fallback)=>size;
+        public T GetEnum<T>(string name,T fallback) where T:struct=>System.Enum.TryParse<T>(key,true,out var k)?k:fallback;
+        public bool SaveIfDirty()=>true;
+    }
+}
+namespace CesiumLoader.SDK.UserInterface {
+    public static class FairyGuiHelper {
+        public static bool IsAnyTextInputFocused()=>FairyGUI.Stage.inst?.focus is FairyGUI.InputTextField ||
+            FairyGUI.GRoot.inst?.focus is FairyGUI.GTextInput;
     }
 }
 namespace CesiumLoader.SDK.Inputs {
@@ -49,6 +101,7 @@ namespace CesiumLoader.SDK.Inputs {
     }
 }
 namespace CesiumLoader.SDK.Manifests {
+    public static class SdkManifest { public static void ExportSidecar(){} }
     public class ModManifestAttribute:System.Attribute {
         public ModPermission Permissions; public ModPlatform Platforms; public string SdkVersion;
         public ModManifestAttribute(string a,string b,string c,string d){}
@@ -58,6 +111,10 @@ namespace CesiumLoader.SDK.Manifests {
 }
 namespace CesiumLoader.SDK.Mods {
     public class ModBase {
+        public CesiumLoader.SDK.Configuration.ModConfig Config = new CesiumLoader.SDK.Configuration.ModConfig();
+        public virtual void OnConfigChanged(){}
+        public virtual void OnSceneLoaded(UnityEngine.SceneManagement.Scene scene,UnityEngine.SceneManagement.LoadSceneMode mode){}
+        public virtual void OnSceneUnloaded(UnityEngine.SceneManagement.Scene scene){}
         public static void Run(ModBase c){}
         public virtual void OnInitialize(){} public virtual void OnUpdate(){} public virtual void OnUnload(){}
         public virtual string Name=>""; public virtual string Version=>""; public virtual string Author=>""; public virtual string Description=>"";
@@ -69,7 +126,11 @@ namespace Cysharp.Threading.Tasks {
     public class UniTask<T> {
         public class Awaiter {
             public T value;
-            public bool IsCompleted, fault, consumed;
+            public bool fault, consumed;
+            private bool completed;
+            private System.Action completion;
+            public bool IsCompleted {get=>completed; set{completed=value;if(value)completion?.Invoke();}}
+            public void OnCompleted(System.Action callback){completion=callback;}
             public T GetResult() {
                 if(consumed || !IsCompleted) throw new System.InvalidOperationException();
                 consumed = true;
@@ -237,7 +298,13 @@ namespace UI {
     public interface IBasePanel {bool IsOpen();}
     public class UIHomePanel:FairyGUI.GComponent {public override bool onStage=>true;}
     public class HomePanel:IBasePanel {public bool opened=true;public bool IsOpen()=>opened;public UIHomePanel UIObject=new UIHomePanel();}
-    public class UIManager {public static UIManager inst=new UIManager();public IBasePanel currentPanel;}
+    public class UIManager {
+        public static bool hasInstance=true;
+        private static UIManager singleton=new UIManager();
+        public static int premature;
+        public static UIManager inst {get { if(!hasInstance)premature++;return singleton; }}
+        public IBasePanel currentPanel;
+    }
     public class AccountInfoWindow:BaseWindow {
         public AccountInfoWindow(){ sortingOrder=300;contentPane=new UIAccountInfoWindow(); }
         public void QuitInfoWindow(){HideImmediately();}
@@ -279,7 +346,10 @@ namespace GameLogic {
         public bool CheckOperateForMatch()=>!InTeam;
     }
     public class GameLogicManager {
-        public static GameLogicManager inst=new GameLogicManager();
+        public static bool hasInstance=true;
+        private static GameLogicManager singleton=new GameLogicManager();
+        public static int premature;
+        public static GameLogicManager inst {get { if(!hasInstance)premature++;return singleton; }}
         public Match match=new Match(); public Room room=new Room(); public ReplayLogic replay=new ReplayLogic();
     }
     public class ReplayLogic {
@@ -453,7 +523,7 @@ namespace ReplayByCodeMod.Tests {
             var id=detail.txt_ReplayId;
             var r=GameLogicManager.inst.replay;
             int before=r.requests, writes=UnityEngine.GUIUtility.writes;
-            var previous=UnityEngine.PlayerPrefs.value;
+            var previous=TestFiles.Contents;
             main.showFight.selectedIndex=1;detail.btn_ReplayPlay.visible=true;
             id.text="431";c.OnUpdate();
             var row=Actions();var save=Find(row,"SaveReplayCode");
@@ -479,8 +549,8 @@ namespace ReplayByCodeMod.Tests {
             Verify(Editor()!=null && Form().children.Exists(o=>o is GTextField label && label.text=="对局码   00548"),
                    "note uses exact new record after switches");
             Click("CodeOnly");
-            Verify(new Bookmarks().Find("00548")>=0 && new Bookmarks().Find("431")==-1,"only new code saved");
-            ClickCancel();UnityEngine.PlayerPrefs.value=previous;
+            Verify(Bookmarks.Open().Find("00548")>=0 && Bookmarks.Open().Find("431")==-1,"only new code saved");
+            ClickCancel();TestFiles.Contents=previous;
 
             main.list_FightData.touchable=false;c.OnUpdate();
             main.list_FightData.touchable=true;c.OnUpdate();
@@ -523,7 +593,7 @@ namespace ReplayByCodeMod.Tests {
             Verify(Actions().y>=detail.y+detail.btn_ReplayPlay.y+detail.btn_ReplayPlay.height && detail.btn_ReplayPlay.visible,"no overlap or change to native actions");
             var tips=NativeCopyCases(detail);
             Actions().children[0].onClick.action();Frames();Verify(Editor()!=null && Named("CommitNote")!=null,"save own code");
-            ClickCancel();Frames();Verify(Editor()==null && UnityEngine.PlayerPrefs.value==null,"cancel from card returns to profile");
+            ClickCancel();Frames();Verify(Editor()==null && TestFiles.Contents==null,"cancel from card returns to profile");
             detail.btn_ReplayPlay.visible=false;Frames();
             var bar=Actions(); Verify(bar!=null && bar.children.Count==3 && bar.parent==profile.contentPane,"three profile actions");
             Verify(bar.y>detail.y+detail.txt_Time.y+detail.txt_Time.height && bar.x>=0 && bar.x+bar.width<=profile.width,"below time, no overlap");
@@ -532,7 +602,7 @@ namespace ReplayByCodeMod.Tests {
             int baseline=r.requests;
             Verify(bar.children[1].name=="SaveReplayCode","profile save");
             bar.children[1].onClick.action();id.text=idB;Frames();
-            Verify(Editor()==null && UnityEngine.PlayerPrefs.value==null,"never save stale card");
+            Verify(Editor()==null && TestFiles.Contents==null,"never save stale card");
             id.text=idA;Frames();bar=Actions();copy=bar.children[0];
             bar.children[1].onClick.action();Frames();
             Verify(GTextInput.last.focused && GTextInput.last.maxLength==40,"card opens remark field");
@@ -543,7 +613,7 @@ namespace ReplayByCodeMod.Tests {
             copy.onClick.action();Frames();
             Verify(UnityEngine.GUIUtility.writes==1 && UnityEngine.GUIUtility.value==idA && r.requests==baseline && Editor()==null,"copy exact; no load");
             Verify(((GTextField)copy.children[1]).text=="已复制","copy feedback");
-            UnityEngine.Time.unscaledTime+=2f;Frames();Verify(((GTextField)copy.children[1]).text=="复制对局码","clear feedback");
+            System.Threading.Thread.Sleep(1650);Frames();Verify(((GTextField)copy.children[1]).text=="复制对局码","clear feedback in real time");
             copy.onClick.action();id.text=idB;Frames();Verify(UnityEngine.GUIUtility.writes==1,"cancel stale copy");
             Actions().children[0].onClick.action();Frames();
             Verify(UnityEngine.GUIUtility.value==idB && UnityEngine.GUIUtility.writes==2,"new visible code including leading zeros");
@@ -586,8 +656,8 @@ namespace ReplayByCodeMod.Tests {
         static void ArchiveAndLegacyCases() {
             var game=GameLogicManager.inst;
             var r=game.replay;
-            string previous=UnityEngine.PlayerPrefs.value;
-            UnityEngine.PlayerPrefs.value=null;
+            string previous=TestFiles.Contents;
+            TestFiles.Contents=null;
             int before=r.requests, shown=r.shows;
             r.cached=false;
             ReplayLoader.finish=new Finish {ReplayId="123",Version="3.3.0-1.0.0"};
@@ -596,12 +666,12 @@ namespace ReplayByCodeMod.Tests {
             Click("BackLocal");
             GTextInput.last.text="123";Click("SaveInput");
             GTextInput.last.text="旧资源";Click("CodeOnly");
-            Verify(r.requests==before && new Bookmarks().Find("123")==0,"code only does not download");
+            Verify(r.requests==before && Bookmarks.Open().Find("123")==0,"code only does not download");
             Click("SavedEdit0");Click("CommitNote");
             Verify(r.requests==before+1 && r.save && r.last=="123","explicit native save flag");
             r.fetch.status.value=(null,ReplayLogic.ReplayLoadStatus.DownloadFailed);
             r.fetch.status.IsCompleted=true;c.OnUpdate();
-            Verify(new Bookmarks().Note(0)=="旧资源" && r.shows==shown && Named("SavedEdit0")!=null,"keep note on download failure");
+            Verify(Bookmarks.Open().Note(0)=="旧资源" && r.shows==shown && Named("SavedEdit0")!=null,"keep note on download failure");
             Click("SavedEdit0");Click("CommitNote");
             r.fetch.status.value=(null,ReplayLogic.ReplayLoadStatus.SaveLimitReached);
             r.fetch.status.IsCompleted=true;c.OnUpdate();
@@ -655,7 +725,7 @@ namespace ReplayByCodeMod.Tests {
             Verify(LocalReplays.Archived("128") && LocalReplays.Read("128")[1]==9 && r.requests==before+4,"back up original native file offline");
             Verify(System.IO.File.ReadAllBytes(System.IO.Path.Combine(root,"128","128"))[0]==8,"native source untouched");
             Click("SavedEdit0");Click("DeleteNote");Click("DeleteNote");
-            Verify(LocalReplays.Archived("128") && new Bookmarks().Find("128")==-1,"removing note preserves file");
+            Verify(LocalReplays.Archived("128") && Bookmarks.Open().Find("128")==-1,"removing note preserves file");
             int exits=r.exits;
             Enter("128");Click("TryLegacy");r.opening.status.fault=r.opening.status.IsCompleted=true;c.OnUpdate();
             Verify(r.exits==exits+1 && Editor()!=null,"restore panel on native opening exception");
@@ -663,13 +733,13 @@ namespace ReplayByCodeMod.Tests {
             r.opening.status.fault=r.opening.status.IsCompleted=true;c.OnUpdate();
             Verify(r.exits==exits+1 && Editor()!=null,"do not clear another session");
             ClickCancel();Frames();
-            ReplayLoader.finish=new Finish();UnityEngine.PlayerPrefs.value=previous;
+            ReplayLoader.finish=new Finish();TestFiles.Contents=previous;
         }
         static void EntryCases() {
             var r=GameLogicManager.inst.replay;
             int before=r.requests, shows=r.shows;
-            string prior=UnityEngine.PlayerPrefs.value;
-            UnityEngine.PlayerPrefs.value=null;
+            string prior=TestFiles.Contents;
+            TestFiles.Contents=null;
             GuiR();
             Verify(GTextInput.last.focused && Named("EntryPrompt").visible && !Named("EntryPrompt").touchable,
                 "empty field keeps prompt on desktop focus");
@@ -699,11 +769,11 @@ namespace ReplayByCodeMod.Tests {
             Verify(!tip.visible,"no overlapping IME composition");
             box.inputTextField.textField.text="";Frames();Verify(tip.visible,"prompt after IME cancel");
             Click("CodeOnly");
-            Verify(new Bookmarks().Note(0)=="回放1","first empty note saved");
+            Verify(Bookmarks.Open().Note(0)=="回放1","first empty note saved");
             GTextInput.last.text="786511";Click("SaveInput");
             Verify(((GTextField)Named("EntryPrompt")).text.Contains("回放2"),"preview next available name");
             GTextInput.last.text="   ";Click("CodeOnly");
-            Verify(new Bookmarks().Note(0)=="回放2","second blank note saved");
+            Verify(Bookmarks.Open().Note(0)=="回放2","second blank note saved");
             ClickCancel();Frames();
             UnityEngine.Application.isMobilePlatform=true;
             Launcher().onClick.action();c.OnUpdate();
@@ -714,10 +784,10 @@ namespace ReplayByCodeMod.Tests {
             Click("SaveInput");
             Verify(!GTextInput.last.focused && Named("EntryPrompt").visible,"touch note prompt");
             GTextInput.last.text="终局逆转";Click("CodeOnly");
-            Verify(new Bookmarks().Note(0)=="终局逆转" && r.requests==before && r.shows==shows,"touch custom note and no auto-load");
+            Verify(Bookmarks.Open().Note(0)=="终局逆转" && r.requests==before && r.shows==shows,"touch custom note and no auto-load");
             Click("TouchClose");Frames();Verify(Editor()==null,"close without keyboard");
             UnityEngine.Application.isMobilePlatform=false;
-            UnityEngine.PlayerPrefs.value=prior;
+            TestFiles.Contents=prior;
         }
         static void LegacyHintCases() {
             var r=GameLogicManager.inst.replay; int before=r.requests, shows=r.shows;
@@ -756,11 +826,11 @@ namespace ReplayByCodeMod.Tests {
         }
         static void ReleaseCases() {
             var r=GameLogicManager.inst.replay;
-            string prior=UnityEngine.PlayerPrefs.value;
-            UnityEngine.PlayerPrefs.value=null;
+            string prior=TestFiles.Contents;
+            TestFiles.Contents=null;
             int before=r.requests, shown=r.shows;
             string root=UnityEngine.Application.persistentDataPath;
-            string archive=System.IO.Path.Combine(root,"ReplayByCodeMod","Replays");
+            string archive=CesiumLoader.SDK.IO.Path.GetModDataPath("ReplayByCodeMod","Replays");
             string native=System.IO.Path.Combine(root,"Temp","Replay");
             GuiR();
             foreach(string code in new[]{"209","208","207","206","205"}) {
@@ -803,7 +873,7 @@ namespace ReplayByCodeMod.Tests {
             }
             Enter("301");r.opening.status.value=false;r.opening.status.IsCompleted=true;c.OnUpdate();
             Verify(GTextInput.last.text=="301","keep selected ID on native rejection");
-            ClickCancel();Frames();UnityEngine.PlayerPrefs.value=prior;ReplayLoader.finish=new Finish();
+            ClickCancel();Frames();TestFiles.Contents=prior;ReplayLoader.finish=new Finish();
         }
         static void SavedCases() {
             var r=GameLogicManager.inst.replay;
@@ -826,7 +896,7 @@ namespace ReplayByCodeMod.Tests {
             GTextInput.last.text="nonsense";Click("SaveInput");
             Verify(Named("CommitNote")==null,"do not save invalid codes");
             GTextInput.last.text="007";Click("SaveInput");
-            UnityEngine.PlayerPrefs.broken=true;Enter("temp");UnityEngine.PlayerPrefs.broken=false;
+            TestFiles.Fail=true;Enter("temp");TestFiles.Fail=false;
             Verify(Named("CommitNote")!=null && GTextInput.last.text=="temp","write error retains input");
             GTextInput.last.text="";Click("CodeOnly");
             Verify(((GTextField)Named("SavedWatch0").children[2]).text=="007" && Named("SavedWatch1")!=null,"save manual, no note, preserve zeros");
@@ -838,8 +908,8 @@ namespace ReplayByCodeMod.Tests {
             Click("NextPage");Verify(((GTextField)Named("SavedWatch0").children[2]).text==id && Named("SavedWatch1")==null,"page 2 lookup");
             Click("PrevPage");
             Click("SavedEdit0");Click("DeleteNote");
-            Verify(Named("DeleteNote")!=null && new Bookmarks().Count==5,"delete needs confirmation");
-            Click("DeleteNote");Verify(Named("NextPage")==null && new Bookmarks().Count==4,"delete removes entry");
+            Verify(Named("DeleteNote")!=null && Bookmarks.Open().Count==5,"delete needs confirmation");
+            Click("DeleteNote");Verify(Named("NextPage")==null && Bookmarks.Open().Count==4,"delete removes entry");
             Verify(r.requests==before,"no request when managing records");
             var blocked=new UI.BaseWindow{modal=true,sortingOrder=6000};
             Named("SavedWatch3").onClick.action();blocked.Show();Frames();
@@ -853,11 +923,84 @@ namespace ReplayByCodeMod.Tests {
             r.opening.status.IsCompleted=r.opening.status.value=true;c.OnUpdate();Frames();
             Verify(!profile.isShowing,"saved handoff closes profile");
             profile.Show();Frames();
-            string backup=UnityEngine.PlayerPrefs.value;
-            UnityEngine.PlayerPrefs.value="v1\ntruncated";GuiR();
-            Verify(!Named("SaveInput").touchable && Named("OpenReplay").touchable,"manual watch stays available on damaged preferences");
-            ClickCancel();Verify(UnityEngine.PlayerPrefs.value=="v1\ntruncated","no silent overwrite");
-            UnityEngine.PlayerPrefs.value=backup;
+            string backup=TestFiles.Contents;
+            TestFiles.Contents="v1\ntruncated";GuiR();
+            Verify(!Named("SaveInput").touchable && Named("OpenReplay").touchable,"manual watch stays available on damaged bookmark file");
+            ClickCancel();Verify(TestFiles.Contents=="v1\ntruncated","no silent overwrite");
+            TestFiles.Contents=backup;
+            ReplayLoader.finish=new Finish();
+        }
+        static void LifecycleAndMigrationCases() {
+            var g=GameLogicManager.inst;
+            var r=g.replay;
+            r.cached=false;
+            var keys=Stage.inst.onKeyDown;
+            InputService.broken=false;
+            c.OnSceneUnloaded(default);
+            Verify(ModChildren()==0 && keys.handler==null,"scene unload removes profile nodes and input");
+            c.OnSceneLoaded(default,default);Frames();
+            Verify(Launcher()!=null && keys.handler!=null,"new scene binds exactly one launcher");
+            InputService.broken=true;Frames();InputService.broken=false;
+            Press();Verify(Editor()==null,"input failure backs off");
+            System.Threading.Thread.Sleep(2050);
+            Press();Verify(Editor()!=null,"SDK polling recovers after failure");ClickCancel();
+            c.Config.key="F6";c.OnConfigChanged();GuiR();
+            Verify(Editor()==null && ((GTextField)Launcher().children[1]).text.EndsWith("F6"),"key changes launcher and stops R");
+            keys.Fire(KeyCode.F6);Frames();
+            Verify(Editor()!=null,"changed key opens editor");
+            GTextInput.last.text="891";
+            c.Config.size=1;c.OnConfigChanged();
+            Verify(Named("NextPage")!=null && Named("SavedWatch1")==null && GTextInput.last.text=="891","refresh page size, preserve input");
+            Click("SavedEdit0");GTextInput.last.text="临时备注";
+            c.Config.size=8;c.OnConfigChanged();
+            Verify(GTextInput.last.text=="临时备注","hot reload preserves unfinished note");
+            Click("CancelNote");Verify(Named("SavedWatch3")!=null && Named("SavedWatch4")==null,"clamp page size");
+            c.Config.enabled=false;c.OnConfigChanged();Frames();
+            Verify(ModChildren()==0 && keys.handler==null,"switch off immediately releases editor and keyboard");
+            c.Config.key="None";c.Config.enabled=true;c.OnConfigChanged();Frames();
+            Press();GuiR();Verify(Editor()==null && Launcher()!=null,"button-only mode");
+            Launcher().onClick.action();Frames();Verify(Editor()!=null,"button-only mode opens editor");
+            c.Config.key="R";c.OnConfigChanged();
+            int before=r.requests,shown=r.shows;
+            GameLogicManager.hasInstance=false;Enter("891");
+            Verify(r.requests==before && GameLogicManager.premature==0,"do not construct a missing game manager");
+            GameLogicManager.hasInstance=true;Enter("891");
+            Verify(r.requests==before+1,"normal load restored");
+            var pending=r.fetch.status;
+            c.OnSceneUnloaded(default);
+            Verify(ModChildren()==0 && keys.handler==null,"discard loading state on scene unload");
+            pending.IsCompleted=true;c.OnSceneLoaded(default,default);Frames();
+            Verify(pending.consumed && r.shows==shown && Editor()==null,"consume late response without replay or stale UI");
+            profile.HideImmediately();Frames();UI.UIManager.hasInstance=false;GuiR();
+            Verify(UI.UIManager.premature==0,"do not construct a missing UI manager");
+            UI.UIManager.hasInstance=true;profile.Show();Frames();
+            var main=((UI.UIAccountInfoWindow)profile.contentPane).com_Main;
+            main.showFight.selectedIndex=1;main.com_Fight.txt_ReplayId.text="891";Frames();
+            Find(Actions(),"SaveReplayCode").onClick.action();
+            c.OnSceneUnloaded(default);Verify(Actions()==null && Launcher()==null,"clear pending action and launcher");
+            c.OnSceneLoaded(default,default);Frames();
+            Verify(Editor()==null && Actions()!=null,"old card click cannot cross scenes");
+            main.showFight.selectedIndex=0;Frames();
+
+            string old=System.IO.Path.Combine(Application.persistentDataPath,"ReplayByCodeMod","Replays");
+            System.IO.Directory.CreateDirectory(old);
+            string source=System.IO.Path.Combine(old,"891.replay");
+            string copy=CesiumLoader.SDK.IO.Path.GetModDataPath("ReplayByCodeMod","Replays/891.replay");
+            System.IO.File.WriteAllBytes(source,new byte[]{9,1});
+            Verify(LocalReplays.ListCodes().Contains("891") && !System.IO.File.Exists(copy),"list legacy backups without copying");
+            ReplayLoader.finish=new Finish{ReplayId="891",Version="3.2.1-1.0.0"};
+            GuiR();Enter("891");
+            Verify(Named("TryLegacy")!=null && System.IO.File.ReadAllBytes(copy)[0]==9 &&
+                   System.IO.File.ReadAllBytes(source)[0]==9 && r.requests==before+1,"migrate selected backup without network or deleting original");
+            Click("CancelLegacy");ClickCancel();
+            System.IO.File.WriteAllBytes(source,new byte[]{7});
+            Verify(LocalReplays.Read("891")[0]==9 && LocalReplays.ListCodes().FindAll(x=>x=="891").Count==1,
+                   "prefer existing new backup and suppress duplicate");
+            string dest=CesiumLoader.SDK.IO.Path.GetModDataPath("ReplayByCodeMod","Replays");
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(dest,"895.replay"));
+            bool failed=false;
+            try{LocalReplays.WriteNew("895",new byte[]{1});}catch(System.IO.IOException){failed=true;}
+            Verify(failed && System.IO.Directory.GetFiles(dest,"*.part").Length==0,"clean temporary data on move failure");
             ReplayLoader.finish=new Finish();
         }
         public static int Run(){
@@ -975,6 +1118,7 @@ namespace ReplayByCodeMod.Tests {
             ReleaseCases();
             EntryCases();
             LegacyHintCases();
+            LifecycleAndMigrationCases();
             GuiR();
             c.OnUnload();Verify(leaving.isDisposed && Top()==profile && ModChildren()==0 && profile.children.Count==1 && Stage.inst.onKeyDown.handler==null,"cleanup");
             return checks;

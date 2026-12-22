@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <AssemblyName>ReplayByCodeMod</AssemblyName>
+    <Version>0.1.10</Version>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <LangVersion>latest</LangVersion>
+    <SdkDir Condition="'$(Game)' != ''">$(Game)\AstralParty_ModLoader\sdk</SdkDir>
+    <ProtocolDir Condition="'$(Toys)' != ''">$(Toys)\Protocol</ProtocolDir>
+    <SdkDir Condition="'$(SdkDir)' == ''">..\refs</SdkDir>
+    <ProtocolDir Condition="'$(ProtocolDir)' == ''">..\refs</ProtocolDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Rules.cs" />
+    <Compile Include="ReplayByCodeMod.cs" />
+    <Compile Include="Profile.cs" />
+    <Compile Include="SavedPanel.cs" />
+    <Compile Include="Bookmarks.cs" />
+    <Compile Include="LocalReplays.cs" />
+    <Reference Include="CesiumLoader.SDK" HintPath="$(SdkDir)\CesiumLoader.SDK.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(ProtocolDir)\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="UnityEngine.IMGUIModule" HintPath="$(ProtocolDir)\UnityEngine.IMGUIModule.dll" Private="false" />
+    <Reference Include="UniTask" HintPath="$(ProtocolDir)\UniTask.dll" Private="false" />
+    <Reference Include="Google.Protobuf.Runtime" HintPath="$(ProtocolDir)\Google.Protobuf.Runtime.dll" Private="false" />
+    <Reference Include="AstralParty.Runtime" HintPath="$(ProtocolDir)\AstralParty.Runtime.dll" Private="false" />
+    <Analyzer Include="..\refs\CesiumLoader.Analyzers.dll" Condition="Exists('..\refs\CesiumLoader.Analyzers.dll')" />
+  </ItemGroup>
+</Project>

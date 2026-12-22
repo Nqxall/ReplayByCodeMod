@@ -28,6 +28,42 @@ Confirm-ReplayTest ([int]$attr.Permissions -eq $manifest.permissions) 'permissio
 Confirm-ReplayTest ([int]$attr.Platforms -eq 3 -and ($manifest.platforms -join ',') -ceq 'windows,android') 'desktop and mobile platform labels'
 Confirm-ReplayTest ($attr.SdkVersion -eq $manifest.sdkVersion) 'SDK'
 Confirm-ReplayTest ($mod.GetName().Name -ceq $manifest.id) 'id'
+Confirm-ReplayTest ($mod.GetName().Version.ToString() -ceq "$($manifest.version).0") 'assembly version'
+$tfm = $mod.GetCustomAttributes([Runtime.Versioning.TargetFrameworkAttribute], $false)
+Confirm-ReplayTest ($tfm.Count -eq 1 -and $tfm[0].FrameworkName -ceq '.NETStandard,Version=v2.0') 'target framework'
+$references = $mod.GetReferencedAssemblies()
+$contract = $references | Where-Object Name -ceq 'netstandard'
+Confirm-ReplayTest ($contract.Version -eq [version]'2.0.0.0') 'reference assembly contract'
+Confirm-ReplayTest (!($references | Where-Object Name -Match '^(mscorlib|System(\..*)?)$')) 'no desktop BCL references'
+Confirm-ReplayTest ($manifest.permissions -eq 449 -and !$manifest.PSObject.Properties['enabled']) 'limited permissions and standard sidecar'
+Confirm-ReplayTest ($type.GetMethod('OnSceneLoaded').DeclaringType -eq $type -and $type.GetMethod('OnSceneUnloaded').DeclaringType -eq $type) 'scene callbacks'
+Confirm-ReplayTest ($type.GetMethod('OnConfigChanged').DeclaringType -eq $type) 'live config callback'
+$settings = Get-Content -LiteralPath (Join-Path $ModDir 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+Confirm-ReplayTest ($settings.Enabled -eq $true -and $settings.OpenPanelKey -ceq 'R' -and $settings.PageSize -eq 4) 'default settings'
+foreach ($key in 'Enabled','OpenPanelKey','PageSize') {
+    Confirm-ReplayTest (![string]::IsNullOrWhiteSpace($settings._comments.$key.'zh-Hans')) "config doc $key"
+}
+Confirm-ReplayTest (Test-Path -LiteralPath (Join-Path $ModDir 'README.md') -PathType Leaf) 'included instructions'
+$meta = [IO.File]::ReadAllBytes((Join-Path $ModDir 'ReplayByCodeMod.dll'))
+$reader = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new($meta,$false))
+try {
+    $md = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($reader)
+    $types = foreach ($handle in $md.TypeReferences) {
+        $ref = $md.GetTypeReference($handle)
+        $md.GetString($ref.Namespace) + '.' + $md.GetString($ref.Name)
+    }
+    Confirm-ReplayTest (!($types -match '^System\.IO\.(FileStream|StreamReader|StreamWriter|FileInfo|DirectoryInfo)$')) 'no stripped IO types'
+    Confirm-ReplayTest ($types -cnotcontains 'UnityEngine.Time') 'no engine time dependency'
+    $calls = foreach ($handle in $md.MemberReferences) {
+        $ref = $md.GetMemberReference($handle)
+        if ($ref.Parent.Kind -ne 'TypeReference') { continue }
+        $owner = $md.GetTypeReference([Reflection.Metadata.TypeReferenceHandle]$ref.Parent)
+        $md.GetString($owner.Name) + '.' + $md.GetString($ref.Name)
+    }
+    Confirm-ReplayTest (!($calls -match '^PlayerPrefs\.(?!GetString$)')) 'legacy preference is read-only'
+    Confirm-ReplayTest ($calls -ccontains 'File.WriteAllBytes' -and $calls -ccontains 'File.Move') 'temporary replay writes'
+    Confirm-ReplayTest ($calls -ccontains 'SdkManifest.ExportSidecar' -and $calls -ccontains 'FairyGuiHelper.IsAnyTextInputFocused') 'SDK integration'
+} finally { $reader.Dispose() }
 $rules = $mod.GetType('ReplayByCodeMod.Rules',$true)
 $parse = $rules.GetMethod('Parse',[Reflection.BindingFlags]'NonPublic,Static')
 $exact = $rules.GetMethod('SameVersion',[Reflection.BindingFlags]'NonPublic,Static')
