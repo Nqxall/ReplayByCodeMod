@@ -10,7 +10,7 @@ using UnityEngine;
 using Account = UI.AccountInfoWindow;
 using LoadResult = System.ValueTuple<byte[], GameLogic.ReplayLogic.ReplayLoadStatus>;
 
-[assembly: ModManifest("回放功能增强", "0.1.7", "Nyxal",
+[assembly: ModManifest("回放功能增强", "0.1.9", "Nyxal",
     "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。",
     Permissions = ModPermission.ReadGameState | ModPermission.GameActions |
                   ModPermission.Input | ModPermission.UI | ModPermission.FileSystem,
@@ -26,7 +26,7 @@ namespace ReplayByCodeMod
     public sealed partial class ReplayController : ModBase
     {
         public override string Name { get { return "回放功能增强"; } }
-        public override string Version { get { return "0.1.7"; } }
+        public override string Version { get { return "0.1.9"; } }
         public override string Author { get { return "Nyxal"; } }
         public override string Description { get { return "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。"; } }
 
@@ -45,7 +45,7 @@ namespace ReplayByCodeMod
         private UI.HomePanel home;
         private GComponent launcher;
         private Stage stage;
-        private int scanDelay, listenerDelay;
+        private int scanDelay, listenerDelay, lastRootChildren;
         private bool clicked, guiRequested, wasHeld, firstUpdate, warnedInput, warnedStage, warnedButton;
         private GTextInput input;
         private GTextField hint, playText;
@@ -57,7 +57,7 @@ namespace ReplayByCodeMod
         public override void OnInitialize()
         {
             disposed = false;
-            Log.Info("0.1.7 已就绪。个人信息顶部有回放按钮，大厅也可按 R。");
+            Log.Info(Version + " 已就绪。个人信息顶部有回放按钮，大厅也可按 R。");
         }
 
         public override void OnUpdate()
@@ -124,7 +124,7 @@ namespace ReplayByCodeMod
                          (previousHome != null && Home() == previousHome && Front() == null))
                 {
                     Open(previous, previousHome, previousCode);
-                    Feedback("游戏无法打开这份回放。", true);
+                    if (panel != null) Feedback("游戏无法打开这份回放。", true);
                 }
                 return;
             }
@@ -574,20 +574,35 @@ namespace ReplayByCodeMod
             return w != null && !w.isDisposed && w.visible && w.isShowing && w.onStage;
         }
 
-        // The editor is a child of the screen that owns it. A top-level
-        // Window can sit behind a game window with a positive sortingOrder.
+        // BaseWindow fades contentPane and disables its direct children before
+        // the Window leaves the stage. Inherit that transition on all controls.
+        private static GComponent ProfileContent(Account account)
+        {
+            if (!Visible(account)) return null;
+            var content = account.contentPane;
+            return content != null && !content.isDisposed && content.parent == account &&
+                   content.visible && content.onStage ? content : null;
+        }
+
+        private static bool ProfileInteractive(GComponent content)
+        {
+            return content != null && content.touchable && content.touchableChildes && content.alpha > 0.001f;
+        }
+
         // Being temporarily covered does not mean the user left the screen.
         private bool StillHere()
         {
             if (panel == null || panel.isDisposed || host == null || host.isDisposed ||
                 panel.parent != host) return false;
-            if (origin != null) return host == origin && origin.isShowing;
+            if (origin != null) return !origin.isDisposed && origin.isShowing &&
+                                       host == origin.contentPane && host.parent == origin;
             return home != null && Home() == home && home.UIObject == host;
         }
 
         private bool CanInteract()
         {
-            return StillHere() && host.visible && host.onStage && Front() == origin;
+            return StillHere() && host.visible && host.onStage &&
+                   (origin == null || ProfileInteractive(host)) && Front() == origin;
         }
 
         private void LayoutEditor()
@@ -640,59 +655,67 @@ namespace ReplayByCodeMod
             old.Dispose();
         }
 
-        private void SyncLauncher(Account account)
+        private void SyncLauncher(GComponent content)
         {
-            if (launcher != null && (launcher.isDisposed || account == null || launcher.parent != account))
+            if (launcher != null && (launcher.isDisposed || content == null || launcher.parent != content))
                 RemoveLauncher();
-            if (!Visible(account)) return;
+            if (content == null) return;
             if (launcher == null)
             {
                 GTextField title;
-                launcher = Button(account, 0, 0, 218, TouchMode ? "回放功能增强" : "回放功能增强  R", 0x66E0C3, 0x102E34,
+                launcher = Button(content, 0, 0, 218, TouchMode ? "回放功能增强" : "回放功能增强  R", 0x66E0C3, 0x102E34,
                                   OnLauncherClicked, out title, 48, 20);
                 launcher.name = "ReplayByCodeLauncher";
                 launcher.sortingOrder = 100;
+                launcher.touchable = content.touchableChildes;
                 Log.Info("已在个人信息页顶部添加回放按钮。");
             }
-            float width = account.width > 0f ? account.width : GRoot.inst.width;
-            launcher.SetXY(Math.Max(0f, (width - launcher.width) * 0.5f), 14f);
+            float width = content.width > 0f ? content.width : GRoot.inst.width;
+            float x = Math.Max(0f, (width - launcher.width) * 0.5f);
+            if (launcher.x != x || launcher.y != 14f) launcher.SetXY(x, 14f);
         }
 
         private void CheckEntry(bool key)
         {
             bool click = clicked, gui = guiRequested;
             clicked = guiRequested = false;
-            if (pendingAction != DetailAction.None)
-            {
-                HandleDetail();
-                return;
-            }
-            if (!click && !gui && !key && --scanDelay > 0 && actions == null) return;
-            scanDelay = 6;
+            bool detailClick = pendingAction != DetailAction.None;
+            bool openRequested = click || gui || key;
+            // A reopened profile or a dismissed modal invalidates the idle delay.
+            var root = GRoot.inst;
+            int childCount = root == null || root.isDisposed ? 0 : root.numChildren;
+            if (!openRequested && !detailClick && --scanDelay > 0 && childCount == lastRootChildren) return;
+            lastRootChildren = childCount;
             Window front = Front();
             Account account = front as Account;
-            if (!click && !gui && !key)
+            // A new fight card can become valid on any frame, including when
+            // no action bar exists yet. Only throttle outside the profile.
+            scanDelay = account == null ? 6 : 1;
+            GComponent content = ProfileContent(account);
+            if (!openRequested || detailClick)
             {
-                try { SyncActions(account); }
+                try { SyncActions(account, content); }
                 catch (Exception e)
                 {
                     if (!warnedCard) Log.Warn("对局详情按钮更新失败：" + e.GetType().Name);
                     warnedCard = true;
                     RemoveActions();
                 }
-                try { SyncLauncher(account); }
+                try { SyncLauncher(content); }
                 catch (Exception e)
                 {
                     if (!warnedButton) Log.Warn("创建回放按钮失败：" + e.GetType().Name);
                     warnedButton = true;
                 }
+                // A pending click may have lost its card or code during this update.
+                if (pendingAction != DetailAction.None) HandleDetail(content);
                 return;
             }
 
             Log.Info("请求打开：" + (click ? "按钮" : gui ? "FairyGUI R" : "SDK R")
                 + "，前台窗口 " + (front == null ? "无" : front.GetType().Name));
             if (!click && !ShortcutAllowed()) return;
-            if (click && (account == null || launcher == null || launcher.parent != account)) return;
+            if (click && (content == null || launcher == null || launcher.parent != content)) return;
             UI.HomePanel lobby = front == null && !click ? Home() : null;
             if (account == null && lobby == null)
             {
@@ -744,10 +767,12 @@ namespace ReplayByCodeMod
 
         private void Open(Account account, UI.HomePanel lobby, string selectedCode = null, bool save = false)
         {
+            var target = account != null ? ProfileContent(account) : lobby.UIObject;
+            if (account != null && !ProfileInteractive(target)) return;
             origin = account;
             home = lobby;
             submit = dismiss = false;
-            host = account != null ? (GComponent)account : lobby.UIObject;
+            host = target;
             if (host == null || host.isDisposed)
             {
                 Log.Warn("页面尚未就绪，无法挂载回放输入框。");

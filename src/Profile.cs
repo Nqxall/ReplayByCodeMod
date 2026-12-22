@@ -32,16 +32,17 @@ namespace ReplayByCodeMod
         private float restoreCopy;
         private const string CopyLabel = "复制对局码";
 
-        private static string ReadVisibleCode(Account account, out UI.UIAccountInfo_Com_FightInfo detail)
+        private static string ReadVisibleCode(GComponent content, out UI.UIAccountInfo_Com_FightInfo detail,
+                                              out bool listBusy)
         {
             detail = null;
-            if (!Visible(account)) return null;
-            var win = account.contentPane as UI.UIAccountInfoWindow;
-            if (win == null || win.isDisposed) return null;
+            listBusy = false;
+            var win = content as UI.UIAccountInfoWindow;
+            if (win == null) return null;
             var main = win.com_Main;
             if (main == null || main.isDisposed || !main.visible || !main.onStage ||
                 main.showFight == null || main.showFight.selectedIndex != 1 ||
-                main.list_FightData == null || !main.list_FightData.touchable) return null;
+                main.list_FightData == null || main.list_FightData.isDisposed) return null;
             var view = main.com_Fight;
             if (view == null || view.isDisposed || !view.visible || !view.onStage || view.alpha <= 0.001f)
                 return null;
@@ -49,7 +50,10 @@ namespace ReplayByCodeMod
             if (id == null || id.isDisposed || !id.visible || !id.onStage || id.alpha <= 0.001f)
                 return null;
             detail = view;
-            return Rules.Parse(id.text);
+            // History locks the list while the previous card remains visible.
+            // Local replays finish the same operation within one game update.
+            listBusy = !main.list_FightData.touchable;
+            return listBusy ? null : Rules.Parse(id.text);
         }
 
         private void RemoveActions()
@@ -69,49 +73,68 @@ namespace ReplayByCodeMod
             }
         }
 
-        private static Vector2 ActionsAnchor(Account account, UI.UIAccountInfo_Com_FightInfo detail, bool native)
+        private static Vector2 ActionsAnchor(GComponent content, UI.UIAccountInfo_Com_FightInfo detail, bool native)
         {
             var date = detail.txt_Time;
             bool hasDate = date != null && !date.isDisposed && date.visible && date.onStage && date.width > 0f;
             GObject anchor = hasDate ? (GObject)date : detail;
-            var pos = anchor.TransformPoint(new Vector2(anchor.width * 0.5f, anchor.height), account);
+            var pos = anchor.TransformPoint(new Vector2(anchor.width * 0.5f, anchor.height), content);
             pos.y += 18f;
             if (native)
             {
                 var button = detail.btn_ReplayPlay;
-                var bottom = button.TransformPoint(new Vector2(0f, button.height), account);
+                var bottom = button.TransformPoint(new Vector2(0f, button.height), content);
                 pos.y = Math.Max(pos.y, bottom.y + 10f);
             }
             return pos;
         }
 
-        private void PlaceActions(Vector2 anchor)
+        private void PlaceActions(GComponent content, Vector2 anchor)
         {
-            float width = cardOwner.width, height = cardOwner.height;
+            float width = content.width, height = content.height;
             float x = anchor.x - actions.width * 0.5f;
             float y = anchor.y;
             if (y + actions.height > height - 8f)
             {
                 var id = card.txt_ReplayId;
-                var above = id.TransformPoint(new Vector2(0, 0), cardOwner);
+                var above = id.TransformPoint(new Vector2(0, 0), content);
                 y = above.y - actions.height - 20f;
             }
             x = Math.Max(8f, Math.Min(x, width - actions.width - 8f));
             y = Math.Max(8f, Math.Min(y, height - actions.height - 8f));
-            actions.SetXY(x, y);
+            if (actions.x != x || actions.y != y) actions.SetXY(x, y);
         }
 
-        private void SyncActions(Account account)
+        private void SyncActions(Account account, GComponent content)
         {
             UI.UIAccountInfo_Com_FightInfo detail;
-            string code = ReadVisibleCode(account, out detail);
-            if (code == null) { RemoveActions(); return; }
+            bool listBusy;
+            string code = ReadVisibleCode(content, out detail, out listBusy);
+            if (actions != null && (actions.isDisposed || actions.parent != content ||
+                cardOwner != account || detail != card))
+                RemoveActions();
+            if (listBusy)
+            {
+                // Keep only the visual controls on this same, still-visible card.
+                // An old ID or a queued click must never carry over to the next one.
+                if (actions != null)
+                {
+                    actions.touchable = false;
+                    displayedCode = pendingCode = null;
+                    pendingAction = DetailAction.None;
+                }
+                return;
+            }
+            if (code == null)
+            {
+                if (actions != null) RemoveActions();
+                return;
+            }
             bool native = NativeActions(detail);
             bool legacy = LegacyActions(detail);
-            Vector2 anchor = ActionsAnchor(account, detail, native);
-            bool compact = legacy && anchor.y + 108f > account.height - 8f;
-            if (actions != null && (actions.isDisposed || actions.parent != account || detail != card ||
-                native != nativeActions || legacy != legacyActions || compact != compactActions))
+            Vector2 anchor = ActionsAnchor(content, detail, native);
+            bool compact = legacy && anchor.y + 108f > content.height - 8f;
+            if (actions != null && (native != nativeActions || legacy != legacyActions || compact != compactActions))
                 RemoveActions();
             if (actions == null)
             {
@@ -145,7 +168,7 @@ namespace ReplayByCodeMod
                     Button(actions, 242, 0, 134, "查看回放", 0x66E0C3, 0x102E34,
                            QueueWatch, out label, 52, 20).name = "WatchReplayCode";
                 }
-                account.AddChild(actions);
+                content.AddChild(actions);
                 Log.Info("已添加对局详情按钮。");
             }
             if (displayedCode != code)
@@ -159,7 +182,8 @@ namespace ReplayByCodeMod
                 if (copyText != null) copyText.text = CopyLabel;
                 restoreCopy = 0;
             }
-            PlaceActions(anchor);
+            PlaceActions(content, anchor);
+            actions.touchable = content.touchableChildes;
         }
 
         private void QueueCopy() { QueueDetail(DetailAction.Copy); }
@@ -168,29 +192,22 @@ namespace ReplayByCodeMod
 
         private void QueueDetail(DetailAction action)
         {
-            if (disposed || phase != Phase.Idle || panel != null || actions == null ||
+            if (disposed || phase != Phase.Idle || panel != null || actions == null || !actions.touchable ||
                 pendingAction != DetailAction.None || displayedCode == null) return;
             pendingAction = action;
             pendingCode = displayedCode;
         }
 
-        private void HandleDetail()
+        // CheckEntry has already synchronized the visible owner, card and layout.
+        private void HandleDetail(GComponent content)
         {
             var action = pendingAction;
             var code = pendingCode;
             pendingAction = DetailAction.None;
             pendingCode = null;
-            if (phase != Phase.Idle || panel != null || code == null || actions == null ||
-                actions.isDisposed || actions.parent != cardOwner || Front() != cardOwner) return;
-            UI.UIAccountInfo_Com_FightInfo current;
-            if (ReadVisibleCode(cardOwner, out current) != code || current != card || displayedCode != code ||
-                NativeActions(current) != nativeActions || LegacyActions(current) != legacyActions)
-            {
-                Log.Info("对局详情已切换，忽略上一局的点击。");
-                RemoveActions();
-                scanDelay = 0;
-                return;
-            }
+            if (phase != Phase.Idle || panel != null || code == null || code != displayedCode ||
+                actions == null || actions.isDisposed || !actions.touchable || actions.parent != content ||
+                !ProfileInteractive(content)) return;
 
             if (action == DetailAction.Copy)
             {

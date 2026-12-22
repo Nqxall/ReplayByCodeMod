@@ -31,7 +31,9 @@ namespace ReplayByCodeMod.Tests {
                 profile.Show(); c.OnInitialize();
                 for (int n=0;n<8;n++) c.OnUpdate();
                 FairyGUI.GTextInput.last=null;
-                if (method=='B') profile.children[0].onClick.action();
+                var host=profile.contentPane.children.Exists(child=>child.name=="ReplayByCodeLauncher")
+                    ? profile.contentPane : (FairyGUI.GComponent)profile;
+                if (method=='B') host.children.Find(child=>child.name=="ReplayByCodeLauncher").onClick.action();
                 else FairyGUI.Stage.inst.onKeyDown.Fire(UnityEngine.KeyCode.$shortcut);
                 c.OnUpdate();
                 if (FairyGUI.GTextInput.last==null) throw new System.Exception("editor never constructed");
@@ -40,11 +42,11 @@ namespace ReplayByCodeMod.Tests {
                 for (int n=0;n<180;n++) c.OnUpdate();
                 var root=FairyGUI.GRoot.inst;
                 var legacy=root.GetTopWindow();
-                var embedded=profile.children.Find(child=>child.name=="ReplayByCodeEditor");
+                var embedded=host.children.Find(child=>child.name=="ReplayByCodeEditor");
                 bool separate=legacy!=null && legacy!=profile && legacy.modal && legacy.isShowing;
-                if ((separate || (embedded!=null && embedded.parent==profile && embedded.onStage &&
+                if ((separate || (embedded!=null && embedded.parent==host && embedded.onStage &&
                       embedded.opaque && field.focused && field.onStage && !field.isDisposed &&
-                      profile.children[profile.children.Count-1]==embedded)) &&
+                      host.children[host.children.Count-1]==embedded)) &&
                     field.text=="1234567890123456") retained++;
                 c.OnUnload();
             }

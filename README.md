@@ -8,12 +8,12 @@
 
 ## 安装与更新
 
-当前版本为 **0.1.7**，构建环境为《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.1。
+当前版本为 **[v0.1.9](https://github.com/Nqxall/ReplayByCodeMod/releases/tag/v0.1.9)**，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.6.1 构建。模组清单沿用 SDK 4.2.1。
 
 **Windows 安装步骤**
 
 1. 完全退出游戏，确认已安装 CesiumLoader。
-2. 从 [Releases](https://github.com/Nqxall/ReplayByCodeMod/releases) 下载 [`ReplayByCodeMod-0.1.7.zip`](https://github.com/Nqxall/ReplayByCodeMod/releases/download/v0.1.7/ReplayByCodeMod-0.1.7.zip)。带 `-source` 的压缩包供开发者使用。
+2. 下载 [`ReplayByCodeMod-0.1.9.zip`](https://github.com/Nqxall/ReplayByCodeMod/releases/download/v0.1.9/ReplayByCodeMod-0.1.9.zip)。带 `-source` 的压缩包供开发者使用。
 3. 解压后把整个 `ReplayByCodeMod` 文件夹放进游戏目录下的 `AstralParty_ModLoader\mods\`。更新时覆盖同名文件即可。
 4. 重启游戏。在大厅按 **R**，或点击个人信息页顶部的 **回放功能增强  R**。
 
@@ -31,7 +31,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.dll
 AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 ```
 
-在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.1.7 已就绪`，可以确认加载的版本。
+在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.1.9 已就绪`，可以确认加载的版本。
 
 </details>
 
@@ -55,6 +55,8 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 ## 收藏与备份
 
 在别人的战绩页点 **保存**，或在自己的战绩页点 **保存对局码到列表**。也可以在面板输入号码，点 **保存对局码**。
+
+切换战绩时，按钮会留在原位，等新对局详情载入后才能点击，避免误存上一局。
 
 备注可写「最后一轮反杀」或「连续三次极限闪避」。输入框空着时会一直提示本次的默认名称，点进输入框仍能看到，输入文字后隐藏，清空后恢复。留空或只填空格时自动取名 **回放1**、**回放2**……，跳过已用名称，删除后可复用空缺的编号。旧收藏的空备注也会自动补名，已有备注保留。
 

@@ -124,6 +124,17 @@ namespace FairyGUI {
     }
     public class GComponent : GObject {
         public bool opaque,touchable=true,visible=true,isDisposed,grayed;
+        // The game toggles direct child input while fading the content pane.
+        bool childInput=true;
+        public bool touchableChildes {
+            get=>childInput;
+            set {
+                if(value==childInput)return;
+                childInput=value;
+                foreach(var child in children)child.touchable=value;
+            }
+        }
+        public float displayedAlpha=>visible && onStage ? alpha*(parent?.displayedAlpha??1f) : 0f;
         public string name;
         public int sortingOrder;
         public float alpha=1f;
@@ -140,12 +151,23 @@ namespace FairyGUI {
         public void Dispose(){isDisposed=true;foreach(var c in children)c.Dispose();}
         public float scaleX=1f,scaleY=1f;
         public void SetScale(float x,float y){scaleX=x;scaleY=y;}
-        public void SetSize(float w,float h){width=w;height=h;} public void SetXY(float a,float b){x=a;y=b;}
+        public virtual void SetSize(float w,float h){width=w;height=h;} public void SetXY(float a,float b){x=a;y=b;}
     }
     public class Window : GComponent {
         public bool modal,isShowing;
         public override bool onStage => isShowing;
-        public GComponent contentPane;
+        GComponent content;
+        public GComponent contentPane {
+            get=>content;
+            set {
+                content?.RemoveFromParent();
+                content=value;
+                if(value!=null){ AddChild(value);value.SetSize(width,height); }
+            }
+        }
+        public override void SetSize(float w,float h){
+            base.SetSize(w,h);contentPane?.SetSize(w,h);
+        }
         public void Center(bool b) {}
         public void Show(){
             isShowing=true;
@@ -216,7 +238,10 @@ namespace UI {
     public class UIHomePanel:FairyGUI.GComponent {public override bool onStage=>true;}
     public class HomePanel:IBasePanel {public bool opened=true;public bool IsOpen()=>opened;public UIHomePanel UIObject=new UIHomePanel();}
     public class UIManager {public static UIManager inst=new UIManager();public IBasePanel currentPanel;}
-    public class AccountInfoWindow:BaseWindow {public AccountInfoWindow(){sortingOrder=300;} public void QuitInfoWindow(){HideImmediately();} }
+    public class AccountInfoWindow:BaseWindow {
+        public AccountInfoWindow(){ sortingOrder=300;contentPane=new UIAccountInfoWindow(); }
+        public void QuitInfoWindow(){HideImmediately();}
+    }
 }
 namespace Core {
     public class GameSettings { public static string APP_VERSION="3.3.0",RES_VERSION="2.0.0"; }
@@ -294,7 +319,7 @@ namespace ReplayByCodeMod.Tests {
         static void Press(){ InputService.pressed=true; c.OnUpdate(); InputService.pressed=false; c.OnUpdate(); }
         static UI.AccountInfoWindow profile;
         static GComponent Editor(){
-            GComponent host=profile.isShowing ? (GComponent)profile : (UI.UIManager.inst.currentPanel as UI.HomePanel)?.UIObject;
+            GComponent host=profile.isShowing ? profile.contentPane : (UI.UIManager.inst.currentPanel as UI.HomePanel)?.UIObject;
             return host?.children.Find(child=>child.name=="ReplayByCodeEditor");
         }
         static GComponent Form()=>Editor().children.Find(child=>child.name=="ReplayByCodeForm");
@@ -303,7 +328,7 @@ namespace ReplayByCodeMod.Tests {
         static void Frames(int count=8){for(int i=0;i<count;i++)c.OnUpdate();}
         static void Enter(string text="123"){GTextInput.last.text=text;GTextInput.last.onSubmit.action();c.OnUpdate();}
         static Window Top()=>GRoot.inst.GetTopWindow();
-        static GComponent Actions()=>profile.children.Find(k=>k.name=="ReplayByCodeActions");
+        static GComponent Actions()=>profile.contentPane.children.Find(k=>k.name=="ReplayByCodeActions");
         static GComponent Find(GComponent p,string name){
             if(p.name==name)return p;
             foreach(var child in p.children){var match=Find(child,name);if(match!=null)return match;}
@@ -311,7 +336,8 @@ namespace ReplayByCodeMod.Tests {
         }
         static GComponent Named(string name)=>Find(Form(),name);
         static void Click(string name){var button=Named(name);if(button==null)throw new System.Exception("missing "+name);button.onClick.action();c.OnUpdate();}
-        static GComponent Launcher()=>profile.children.Find(k=>k.name=="ReplayByCodeLauncher");
+        static GComponent Launcher()=>profile.contentPane.children.Find(k=>k.name=="ReplayByCodeLauncher");
+        static int ModChildren()=>profile.contentPane.children.FindAll(k=>k.name!=null && k.name.StartsWith("ReplayByCode")).Count;
         static UI.SystemTipsWindow NativeCopyCases(UI.UIAccountInfo_Com_FightInfo detail) {
             var tips=new UI.SystemTipsWindow{sortingOrder=12000};
             var native=detail.btn_CopyReplayId;
@@ -324,7 +350,7 @@ namespace ReplayByCodeMod.Tests {
             tips.ExpireNotice();Frames(3600);
             Verify(Top()==tips && !tips.messageVisible && tips.isShowing && tips.onStage && tips.visible && tips.touchable,"persistent notification layer is untouched");
             Verify(initial!=null && initial==Launcher() && actions!=null && actions==Actions(),"native copy must not remove profile launcher or detail actions");
-            GuiR();Verify(Editor()!=null && Editor().parent==profile,"R after notification expires");
+            GuiR();Verify(Editor()!=null && Editor().parent==profile.contentPane,"R after notification expires");
             native.onClick.action();Frames();
             Verify(Stage.inst.onKeyDown.Fire(UnityEngine.KeyCode.Escape),"editor accepts Escape during a second notification");
             c.OnUpdate();Verify(Editor()==null,"closed only editor");
@@ -336,7 +362,7 @@ namespace ReplayByCodeMod.Tests {
             profile.Show();Frames();
             Verify(Top()==tips && Launcher()!=null && Actions()!=null,"reopening profile with cached notification layer");
             Launcher().onClick.action();Frames();
-            Verify(Editor()!=null && Editor().parent==profile,"launcher works after reopening profile");
+            Verify(Editor()!=null && Editor().parent==profile.contentPane,"launcher works after reopening profile");
             ClickCancel();
             var real=new UI.BaseWindow{sortingOrder=9000,modal=true};
             real.Show();Frames();GuiR();
@@ -350,17 +376,142 @@ namespace ReplayByCodeMod.Tests {
             native.visible=false;
             return tips;
         }
+        static void ProfileTimingCases() {
+            var ui=(UI.UIAccountInfoWindow)profile.contentPane;
+            var main=ui.com_Main;
+            var detail=main.com_Fight;
+            var entry=Launcher();
+            detail.btn_ReplayPlay.visible=true;
+            detail.txt_ReplayId.text="100";
+            // Cover all offsets of the old six-update idle scan. No grace frames.
+            for(int offset=0;offset<6;offset++){
+                Frames(offset+1);
+                main.showFight.selectedIndex=1;
+                c.OnUpdate();
+                var bar=Actions();
+                Verify(bar!=null && Find(bar,"SaveReplayCode")!=null && bar.children.Count==1,
+                    "own save on first eligible update "+offset);
+                main.showFight.selectedIndex=0;
+                c.OnUpdate();
+                Verify(bar.isDisposed && Actions()==null && Launcher()==entry,"card close keeps launcher "+offset);
+            }
+            main.showFight.selectedIndex=1;
+            main.list_FightData.touchable=false;
+            c.OnUpdate();Verify(Actions()==null,"no earlier ID while selection is loading");
+            main.list_FightData.touchable=true;detail.txt_ReplayId.text="";
+            c.OnUpdate();Verify(Actions()==null,"wait for native replay ID");
+            detail.txt_ReplayId.text="101";c.OnUpdate();
+            var buttons=Actions();
+            Verify(buttons!=null && buttons.parent==ui,"attach immediately when valid");
+            c.OnUpdate();Verify(Actions()==buttons,"reuse unchanged controls");
+
+            // During the game's fade, isShowing and the Window alpha stay true/1.
+            Find(buttons,"SaveReplayCode").onClick.action();
+            ui.touchableChildes=false;
+            c.OnUpdate();Verify(Editor()==null,"ignore queued save when profile starts closing");
+            entry.onClick.action();c.OnUpdate();GuiR();
+            Verify(Editor()==null && !buttons.touchable && !entry.touchable,"no input during fade");
+            for(int i=1;i<=18;i++){
+                ui.alpha=1f-i/18f;
+                // Inherited opacity must be correct even before another mod tick.
+                Verify(entry.displayedAlpha==ui.alpha && buttons.displayedAlpha==ui.alpha &&
+                       profile.alpha==1f && profile.isShowing,"native fade step "+i);
+                c.OnUpdate();
+            }
+            ui.touchableChildes=true;ui.alpha=1;profile.HideImmediately();
+            c.OnUpdate();
+            Verify(entry.isDisposed && buttons.isDisposed && ModChildren()==0,"hidden profile releases controls");
+            profile.Show();ui.touchableChildes=false;ui.alpha=0.4f;c.OnUpdate();
+            Verify(Launcher().displayedAlpha==ui.alpha && Actions().displayedAlpha==ui.alpha &&
+                   !Launcher().touchable && !Actions().touchable,"controls added during fade-in");
+            ui.alpha=1;ui.touchableChildes=true;c.OnUpdate();
+            Verify(Launcher().touchable && Actions().touchable && ModChildren()==2,"reopen once with input");
+            var cover=new UI.BaseWindow{modal=true, sortingOrder=9000};
+            cover.Show();c.OnUpdate();
+            Verify(ModChildren()==0,"no actions behind a real modal");
+            cover.HideImmediately();c.OnUpdate();
+            Verify(Launcher()!=null && Actions()!=null && ModChildren()==2,"immediate return from modal");
+            detail.btn_ReplayPlay.grayed=true;c.OnUpdate();
+            Verify(Find(Actions(),"LegacyReplayHint")!=null,"legacy row on first update");
+            detail.btn_ReplayPlay.visible=false;c.OnUpdate();
+            Verify(Find(Actions(),"WatchReplayCode")!=null && Find(Actions(),"LegacyReplayHint")==null,
+                   "switch to friend on first update");
+            Launcher().onClick.action();c.OnUpdate();
+            var editor=Editor();
+            ui.touchableChildes=false;ui.alpha=0.2f;
+            Verify(editor!=null && editor.displayedAlpha==ui.alpha && !editor.touchable,"editor inherits fade");
+            var outgoing=Launcher();var oldBar=Actions();
+            profile.contentPane=new UI.UIAccountInfoWindow();
+            c.OnUpdate();c.OnUpdate();
+            Verify(editor.isDisposed && outgoing.isDisposed && oldBar.isDisposed &&
+                   Launcher()!=null && ModChildren()==1,"no stale UI after native pane replacement");
+        }
+        static void HistorySwitchCases() {
+            var ui=(UI.UIAccountInfoWindow)profile.contentPane;
+            var main=ui.com_Main;
+            var detail=main.com_Fight;
+            var id=detail.txt_ReplayId;
+            var r=GameLogicManager.inst.replay;
+            int before=r.requests, writes=UnityEngine.GUIUtility.writes;
+            var previous=UnityEngine.PlayerPrefs.value;
+            main.showFight.selectedIndex=1;detail.btn_ReplayPlay.visible=true;
+            id.text="431";c.OnUpdate();
+            var row=Actions();var save=Find(row,"SaveReplayCode");
+            float x=row.x,y=row.y;
+            // Local replay switches are synchronous. Online history leaves
+            // the previous card on screen until its request completes.
+            foreach(int wait in new[]{0,1,2,6,48}){
+                save.onClick.action();
+                main.list_FightData.touchable=false;
+                for(int i=0;i<wait;i++){
+                    if(i==1)id.text="";
+                    c.OnUpdate();
+                    Verify(Actions()==row && !row.isDisposed && Find(row,"SaveReplayCode")==save &&
+                           row.displayedAlpha==1f && row.x==x && row.y==y && !row.touchable,
+                           "pending record keeps the original button without input");
+                    save.onClick.action();
+                }
+                id.text="00"+(wait+500);main.list_FightData.touchable=true;c.OnUpdate();
+                Verify(Editor()==null && Actions()==row && row.touchable && Find(row,"SaveReplayCode")==save,
+                       "restore input immediately and discard stale save "+wait);
+            }
+            save.onClick.action();c.OnUpdate();
+            Verify(Editor()!=null && Form().children.Exists(o=>o is GTextField label && label.text=="对局码   00548"),
+                   "note uses exact new record after switches");
+            Click("CodeOnly");
+            Verify(new Bookmarks().Find("00548")>=0 && new Bookmarks().Find("431")==-1,"only new code saved");
+            ClickCancel();UnityEngine.PlayerPrefs.value=previous;
+
+            main.list_FightData.touchable=false;c.OnUpdate();
+            main.list_FightData.touchable=true;c.OnUpdate();
+            Verify(Actions()==row && row.touchable,"unchanged visible record recovers after failed request");
+            main.list_FightData.touchable=false;c.OnUpdate();
+            main.showFight.selectedIndex=0;c.OnUpdate();
+            Verify(Actions()==null && row.isDisposed,"closing a busy card immediately removes the row");
+            main.showFight.selectedIndex=1;c.OnUpdate();
+            Verify(Actions()==null,"never construct a row from a locked list");
+            main.list_FightData.touchable=true;detail.btn_ReplayPlay.visible=false;c.OnUpdate();
+            var friend=Actions();
+            foreach(var action in new[]{"CopyReplayCode","SaveReplayCode","WatchReplayCode"}){
+                Find(friend,action).onClick.action();main.list_FightData.touchable=false;c.OnUpdate();
+                Verify(Actions()==friend && !friend.touchable && Editor()==null &&
+                       UnityEngine.GUIUtility.writes==writes && r.requests==before,"cancel pending "+action);
+                main.list_FightData.touchable=true;c.OnUpdate();
+                Verify(Actions()==friend && friend.touchable && Editor()==null,"resume without stale "+action);
+            }
+            main.list_FightData.touchable=false;c.OnUpdate();
+            profile.contentPane=new UI.UIAccountInfoWindow();c.OnUpdate();
+            Verify(Actions()==null && friend.isDisposed && Launcher()!=null,"never keep the row across profiles");
+        }
         static void RecordCases() {
             var g=GameLogicManager.inst;
             var r=g.replay;
-            var ui=new UI.UIAccountInfoWindow();
+            var ui=(UI.UIAccountInfoWindow)profile.contentPane;
             var main=ui.com_Main;
             var detail=main.com_Fight;
             var id=detail.txt_ReplayId;
             string idA="9007199254740993",idB="0012345678901234";
             id.text=idA;
-            profile.contentPane=ui;
-            profile.AddChild(ui);
             Frames(); Verify(Actions()==null,"closed fight card hides actions");
             main.showFight.selectedIndex=1;
             detail.visible=false;Frames();Verify(Actions()==null,"no hidden card");
@@ -374,7 +525,7 @@ namespace ReplayByCodeMod.Tests {
             Actions().children[0].onClick.action();Frames();Verify(Editor()!=null && Named("CommitNote")!=null,"save own code");
             ClickCancel();Frames();Verify(Editor()==null && UnityEngine.PlayerPrefs.value==null,"cancel from card returns to profile");
             detail.btn_ReplayPlay.visible=false;Frames();
-            var bar=Actions(); Verify(bar!=null && bar.children.Count==3 && bar.parent==profile,"three profile actions");
+            var bar=Actions(); Verify(bar!=null && bar.children.Count==3 && bar.parent==profile.contentPane,"three profile actions");
             Verify(bar.y>detail.y+detail.txt_Time.y+detail.txt_Time.height && bar.x>=0 && bar.x+bar.width<=profile.width,"below time, no overlap");
             var copy=bar.children[0];var watch=bar.children[2];
             Verify(copy.name=="CopyReplayCode" && watch.name=="WatchReplayCode","action order");
@@ -396,9 +547,11 @@ namespace ReplayByCodeMod.Tests {
             copy.onClick.action();id.text=idB;Frames();Verify(UnityEngine.GUIUtility.writes==1,"cancel stale copy");
             Actions().children[0].onClick.action();Frames();
             Verify(UnityEngine.GUIUtility.value==idB && UnityEngine.GUIUtility.writes==2,"new visible code including leading zeros");
-            Actions().children[2].onClick.action();main.list_FightData.touchable=false;Frames();
-            Verify(Actions()==null && r.requests==baseline,"no stale watch during selection");
+            var waiting=Actions();
+            waiting.children[2].onClick.action();main.list_FightData.touchable=false;Frames();
+            Verify(Actions()==waiting && !waiting.touchable && r.requests==baseline,"no stale watch during selection");
             main.list_FightData.touchable=true;Frames();
+            Verify(Actions()==waiting && waiting.touchable && r.requests==baseline,"no delayed watch after selection");
             Actions().children[2].onClick.action();id.text=idA;Frames();Verify(r.requests==baseline,"no stale watch after ID switch");
             var overlay=new UI.BaseWindow{modal=true,sortingOrder=8000};
             Actions().children[0].onClick.action();overlay.Show();Frames();Verify(UnityEngine.GUIUtility.writes==2,"ignore a covered click");
@@ -426,7 +579,6 @@ namespace ReplayByCodeMod.Tests {
             Verify(!profile.isShowing && Actions()==null,"actions removed with profile");
             profile.Show();Frames();Verify(Actions()!=null,"reopen profile");
             main.showFight.selectedIndex=0;Frames();Verify(Actions()==null,"hide on card close");
-            ui.RemoveFromParent();profile.contentPane=null;
             Verify(Top()==tips && tips.touchable && tips.isShowing,"watch and save leave native notifications intact");
             tips.HideImmediately();
             ReplayLoader.finish=new Finish();
@@ -570,7 +722,7 @@ namespace ReplayByCodeMod.Tests {
         static void LegacyHintCases() {
             var r=GameLogicManager.inst.replay; int before=r.requests, shows=r.shows;
             r.cached=false;
-            var ui=new UI.UIAccountInfoWindow(); profile.contentPane=ui;profile.AddChild(ui);
+            var ui=new UI.UIAccountInfoWindow(); profile.contentPane=ui;
             var main=ui.com_Main;var detail=main.com_Fight;var native=detail.btn_ReplayPlay;
             main.showFight.selectedIndex=1;native.visible=true;native.touchable=false;
             detail.txt_ReplayId.text="877661";Frames();
@@ -599,7 +751,7 @@ namespace ReplayByCodeMod.Tests {
             Click("CancelLegacy");ClickCancel();Frames();
             native.grayed=false;native.touchable=true;Frames();
             Verify(Actions().children.Count==1 && Find(Actions(),"SaveReplayCode")!=null,"normal replay shows save only");
-            main.showFight.selectedIndex=0;ui.RemoveFromParent();profile.contentPane=null;ReplayLoader.finish=new Finish();Frames();
+            main.showFight.selectedIndex=0;ReplayLoader.finish=new Finish();Frames();
             Verify(Actions()==null,"no leftover hint");
         }
         static void ReleaseCases() {
@@ -715,7 +867,7 @@ namespace ReplayByCodeMod.Tests {
             Press(); Verify(Top()==null,"ignore outside profile");
             profile.Show();
             Frames();
-            Verify(profile.children.Count==1 && profile.children[0].name=="ReplayByCodeLauncher","profile entry");
+            Verify(ModChildren()==1 && Launcher()!=null,"profile entry");
             Stage.inst.onKeyDown.Fire(UnityEngine.KeyCode.F6);Frames();
             Verify(Editor()==null,"old F6 inactive");
             Stage.inst.focus=new InputTextField(); Press();GuiR();Verify(Editor()==null,"ignore keyboard while typing");Stage.inst.focus=null;
@@ -723,18 +875,18 @@ namespace ReplayByCodeMod.Tests {
             UnityEngine.Application.isFocused=false;Press();GuiR();Verify(Editor()==null,"ignore in background");UnityEngine.Application.isFocused=true;
             InputService.ctrl=true;Press();InputService.ctrl=false;Stage.inst.onKeyDown.Fire(UnityEngine.KeyCode.R,true);Frames();
             Verify(Editor()==null,"modified R ignored");
-            var button=profile.children[0];
-            Verify(button.parent==profile && button.x+button.width/2==profile.width/2,"entry centered");
+            var button=Launcher();
+            Verify(button.parent==profile.contentPane && button.x+button.width/2==profile.width/2,"entry centered");
             profile.SetSize(1200,700);Frames();
             Verify(button.x+button.width/2==600,"entry follows resize");
             var passive=new Window{sortingOrder=350};passive.Show();
             var invisible=new UI.BaseWindow{visible=false,sortingOrder=400};invisible.Show();
             var transparent=new UI.BaseWindow{alpha=0,sortingOrder=410};transparent.Show();
-            Frames(); Verify(profile.children.Count==1,"no duplicate launcher");
+            Frames(); Verify(ModChildren()==1,"no duplicate launcher");
             button.onClick.action(); c.OnUpdate();
             Frames(20);
-            Verify(Top()==transparent && Editor().parent==profile && Editor().onStage,"click works behind decorations");
-            Verify(Editor().opaque && Editor().sortingOrder>button.sortingOrder && profile.children[profile.children.Count-1]==Editor(),"above launcher and shielded");
+            Verify(Top()==transparent && Editor().parent==profile.contentPane && Editor().onStage,"click works behind decorations");
+            Verify(Editor().opaque && Editor().sortingOrder>button.sortingOrder && profile.contentPane.children[profile.contentPane.children.Count-1]==Editor(),"above launcher and shielded");
             Verify(GTextInput.last.focused,"input focused after attaching");
             Verify(Form().x==274 && Form().y==159,"centered on owner");
             profile.SetSize(1920,1080);c.OnUpdate();
@@ -794,7 +946,7 @@ namespace ReplayByCodeMod.Tests {
             Verify(!profile.isShowing && Top()==null,"success");
             profile.Show();Press();Enter();profile.HideImmediately();r.fetch.status.IsCompleted=true;c.OnUpdate();
             Verify(Top()==null && r.shows==2,"profile closed");
-            Frames(); Verify(profile.children.Count==0,"entry removed with profile");
+            Frames(); Verify(ModChildren()==0,"entry removed with profile");
             UI.UIManager.inst.currentPanel=new UI.HomePanel(); GuiR();
             Verify(Top()==null && Editor()!=null && Editor().onStage,"R works in lobby");
             Enter();r.fetch.status.IsCompleted=true;c.OnUpdate();
@@ -803,8 +955,8 @@ namespace ReplayByCodeMod.Tests {
             GuiR(); Verify(Top()==null && Editor()!=null && Editor().onStage,"lobby reopens");
             var oldEditor=Editor();UI.UIManager.inst.currentPanel=null; c.OnUpdate();Verify(Top()==null && oldEditor.isDisposed,"leave lobby");
             profile.Show();InputService.broken=true;Frames();
-            Verify(profile.children.Count==1,"button remains when keyboard fails");
-            profile.children[0].onClick.action();c.OnUpdate();Verify(Editor()!=null && Editor().onStage,"button independent of hotkey"); ClickCancel();
+            Verify(ModChildren()==1,"button remains when keyboard fails");
+            Launcher().onClick.action();c.OnUpdate();Verify(Editor()!=null && Editor().onStage,"button independent of hotkey"); ClickCancel();
             GuiR();Verify(Editor()!=null && Editor().onStage,"native key independent of SDK");
             ClickCancel();
             var old=Stage.inst;Stage.inst=new Stage(); Frames(121);
@@ -815,6 +967,8 @@ namespace ReplayByCodeMod.Tests {
             Verify(r.shows==3 && Editor()==leaving && GTextInput.last.editable,"do not enter playback behind another window");
             other.HideImmediately();Frames();
             ClickCancel();Frames();
+            ProfileTimingCases();
+            HistorySwitchCases();
             RecordCases();
             SavedCases();
             ArchiveAndLegacyCases();
@@ -822,7 +976,7 @@ namespace ReplayByCodeMod.Tests {
             EntryCases();
             LegacyHintCases();
             GuiR();
-            c.OnUnload();Verify(leaving.isDisposed && Top()==profile && profile.children.Count==0 && Stage.inst.onKeyDown.handler==null,"cleanup");
+            c.OnUnload();Verify(leaving.isDisposed && Top()==profile && ModChildren()==0 && profile.children.Count==1 && Stage.inst.onKeyDown.handler==null,"cleanup");
             return checks;
         }
     }
