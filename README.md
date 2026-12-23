@@ -8,12 +8,12 @@
 
 ## 安装与更新
 
-本包为 **v0.1.14**，面向 .NET Standard 2.0，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) SDK 4.6.1 构建。
+本包为 **v0.2.0**，面向 .NET Standard 2.0，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) SDK 4.6.1 构建。
 
 **Windows 安装步骤**
 
 1. 完全退出游戏，确认已安装 CesiumLoader。
-2. 使用 `ReplayByCodeMod-0.1.14.zip` 安装包。可在[项目发布页](https://github.com/Nqxall/ReplayByCodeMod/releases)查看已发布版本。带 `-source` 的压缩包供开发者使用。
+2. 使用 `ReplayByCodeMod-0.2.0.zip` 安装包。可在[项目发布页](https://github.com/Nqxall/ReplayByCodeMod/releases)查看已发布版本。带 `-source` 的压缩包供开发者使用。
 3. 解压后把整个 `ReplayByCodeMod` 文件夹放进游戏目录下的 `AstralParty_ModLoader\mods\`。升级时保留已有的 `data` 目录和自定义 `config.json`，覆盖其他同名文件。
 4. 重启游戏。在大厅按 **R**，或点击个人信息页顶部的 **回放功能增强  R**。
 
@@ -31,7 +31,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.dll
 AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 ```
 
-在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.1.14 已就绪`，可以确认加载的版本。
+在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.2.0 已就绪`，可以确认加载的版本。
 
 </details>
 
@@ -46,6 +46,10 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 | 加过备注的收藏 | 打开面板，点击已保存列表里的备注或号码 |
 
 进入原生结算界面后，点击游戏自带的 **播放**。倍速、暂停和回合跳转都使用游戏原有的控件。
+
+播放或暂停回放时，左上角各角色旁默认显示手牌。点角色列表下方的 **隐藏手牌** 可一起收起所有人的手牌，再点 **显示手牌** 即可恢复。下次看回放会记住你的选择。
+
+相同状态的重复牌会合并显示张数。鼠标悬停或在手机上按住牌面，可以看大图和牌名。装有「手牌查看」时，手牌会给它的三角按钮和展开栏留出位置。此功能只读取回放中的手牌，实战和实时观战时不启用。
 
 - **粘贴** 只填入对局码，保留开头的零，不会自动发起下载或播放。请复制一串纯数字，前后空白会自动去掉。内容无效或读取失败时保留原输入。
 - 默认快捷键 **R** 在大厅和个人信息页生效。聊天或填备注时输入字母 R 不会唤起面板。
@@ -62,6 +66,8 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 | `Enabled` | `true` | 设为 `false` 立即关闭模组面板、移除入口并停用快捷键 |
 | `OpenPanelKey` | `"R"` | 可改为 `"F6"` 等单键。设为 `"None"` 只使用按钮 |
 | `PageSize` | `4` | 收藏及本地回放每页显示 1 到 4 条 |
+| `ShowReplayHands` | `true` | 记录回放界面中手牌开关的选择，设为 `false` 隐藏手牌并保留开关 |
+| `ReplayHandRows` | `2` | 默认双排，设为 `1` 改为单排，设为 `0` 同时停用手牌和开关 |
 
 ## 收藏与备份
 

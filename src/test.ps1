@@ -40,7 +40,8 @@ Confirm-ReplayTest ($type.GetMethod('OnSceneLoaded').DeclaringType -eq $type -an
 Confirm-ReplayTest ($type.GetMethod('OnConfigChanged').DeclaringType -eq $type) 'live config callback'
 $settings = Get-Content -LiteralPath (Join-Path $ModDir 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 Confirm-ReplayTest ($settings.Enabled -eq $true -and $settings.OpenPanelKey -ceq 'R' -and $settings.PageSize -eq 4) 'default settings'
-foreach ($key in 'Enabled','OpenPanelKey','PageSize') {
+Confirm-ReplayTest ($settings.ShowReplayHands -eq $true -and $settings.ReplayHandRows -eq 2) 'visible double row replay hands by default'
+foreach ($key in 'Enabled','OpenPanelKey','PageSize','ShowReplayHands','ReplayHandRows') {
     Confirm-ReplayTest (![string]::IsNullOrWhiteSpace($settings._comments.$key.'zh-Hans')) "config doc $key"
 }
 Confirm-ReplayTest (Test-Path -LiteralPath (Join-Path $ModDir 'README.md') -PathType Leaf) 'included instructions'

@@ -14,8 +14,8 @@ using UnityEngine.SceneManagement;
 using Account = UI.AccountInfoWindow;
 using LoadResult = System.ValueTuple<byte[], GameLogic.ReplayLogic.ReplayLoadStatus>;
 
-[assembly: ModManifest("回放功能增强", "0.1.14", "Nyxal",
-    "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。",
+[assembly: ModManifest("回放功能增强", "0.2.0", "Nyxal",
+    "用对局码或战绩打开回放，查看各角色的手牌。支持备注收藏、独立备份和跨版本试播。",
     Permissions = ModPermission.ReadGameState |
                   ModPermission.Input | ModPermission.UI | ModPermission.FileSystem,
     Platforms = ModPlatform.Windows | ModPlatform.Android, SdkVersion = "4.6.1")]
@@ -36,15 +36,17 @@ namespace ReplayByCodeMod
             cfg.SetDefault("Enabled", true, ConfigDoc.Of("启用回放功能增强。关闭后立即移除模组界面并停用快捷键。"));
             cfg.SetDefault("OpenPanelKey", "R", ConfigDoc.Of("大厅或个人信息页打开面板的单键，默认 R。设为 None 可只用按钮。"));
             cfg.SetDefault("PageSize", 4, ConfigDoc.Of("收藏和本地回放每页显示的条数，可设为 1 到 4。"));
+            cfg.SetDefault("ShowReplayHands", true, ConfigDoc.Of("在回放中显示所有角色的手牌。点击角色列表下方的手牌开关会记住选择。"));
+            cfg.SetDefault("ReplayHandRows", 2, ConfigDoc.Of("回放手牌排布。2 为双排，1 为单排，0 为停用手牌和开关。"));
         }
     }
 
     public sealed partial class ReplayController : ModBase
     {
         public override string Name { get { return "回放功能增强"; } }
-        public override string Version { get { return "0.1.14"; } }
+        public override string Version { get { return "0.2.0"; } }
         public override string Author { get { return "Nyxal"; } }
-        public override string Description { get { return "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。"; } }
+        public override string Description { get { return "用对局码或战绩打开回放，查看各角色的手牌。支持备注收藏、独立备份和跨版本试播。"; } }
 
         private enum Phase { Idle, Loading, Opening }
         private Phase phase;
@@ -104,6 +106,14 @@ namespace ReplayByCodeMod
                 ModEntry.Populate(cfg);
                 enabled = cfg.GetBool("Enabled", true);
                 if (!enabled) ClearScene();
+                bool show = cfg.GetBool("ShowReplayHands", true);
+                int rows = Math.Max(0, Math.Min(2, cfg.GetInt("ReplayHandRows", 2)));
+                if (rows != handRows || show != showReplayHands)
+                {
+                    handRows = rows;
+                    showReplayHands = show;
+                    ClearReplayHands();
+                }
                 var key = cfg.GetEnum("OpenPanelKey", KeyCode.R);
                 if (!Enum.IsDefined(typeof(KeyCode), key) || key == KeyCode.Escape ||
                     key == KeyCode.LeftControl || key == KeyCode.RightControl || key == KeyCode.LeftAlt ||
@@ -129,6 +139,7 @@ namespace ReplayByCodeMod
         public override void OnUpdate()
         {
             if (disposed || !enabled) return;
+            if (handRows > 0) UpdateReplayHands();
             try
             {
                 if (--listenerDelay <= 0)
@@ -1008,6 +1019,7 @@ namespace ReplayByCodeMod
 
         private void ClearScene()
         {
+            ClearReplayHands();
             try
             {
                 if (phase == Phase.Loading) Discard<LoadResult>(load);

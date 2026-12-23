@@ -1,5 +1,6 @@
 // Offline substitutes for exercising ReplayController. Never included by build.ps1.
 namespace UnityEngine {
+    public struct Rect { public float width,height;public Rect(float x,float y,float w,float h){width=w;height=h;} }
     public struct Vector2 {
         public float x,y;
         public Vector2(float a,float b){x=a;y=b;}
@@ -81,14 +82,19 @@ namespace CesiumLoader.SDK.Configuration {
     public class ModConfigDefaultsAttribute:System.Attribute {}
     public class ConfigDoc { public static ConfigDoc Of(string text)=>new ConfigDoc(); }
     public class ModConfig {
-        public bool enabled=true;
+        public bool enabled=true,showHands=true,saveOk=true;
+        public int writes;
         public string key="R";
-        public int size=4;
+        public int size=4,handRows=2;
         public bool SetDefault<T>(string key,T value,ConfigDoc doc)=>true;
-        public bool GetBool(string name,bool fallback)=>enabled;
-        public int GetInt(string name,int fallback)=>size;
+        public bool GetBool(string name,bool fallback)=>name=="ShowReplayHands" ? showHands : enabled;
+        public void Set<T>(string name,T value){
+            if(name!="ShowReplayHands")throw new System.Exception("Unexpected config write");
+            showHands=(bool)(object)value;
+        }
+        public int GetInt(string name,int fallback)=>name=="ReplayHandRows" ? handRows : size;
         public T GetEnum<T>(string name,T fallback) where T:struct=>System.Enum.TryParse<T>(key,true,out var k)?k:fallback;
-        public bool SaveIfDirty()=>true;
+        public bool SaveIfDirty(){++writes;return saveOk;}
     }
 }
 namespace CesiumLoader.SDK.UserInterface {
@@ -148,7 +154,8 @@ namespace Cysharp.Threading.Tasks {
 namespace FairyGUI {
     public enum AlignType { Center,Left }
     public enum VertAlignType { Middle }
-    public enum AutoSizeType { None }
+    public enum AutoSizeType { None,Shrink }
+    public enum FillType { ScaleNoBorder }
     public delegate void EventCallback0();
     public class Events {
         public EventCallback0 action;
@@ -182,6 +189,8 @@ namespace FairyGUI {
     public class InputTextField { public TextField textField=new TextField(); }
     public class Stage {
         public static bool touchScreen;
+        public int touchCount;
+        public UnityEngine.Vector2 touchPosition;
         public object focus;
         public static Stage inst=new Stage();
         public KeyEvents onKeyDown=new KeyEvents();
@@ -211,17 +220,28 @@ namespace FairyGUI {
             }
         }
     }
+    public class Container:DisplayObject { public UnityEngine.Rect? clipRect; }
     public class GObject {
         public DisplayObject displayObject=new DisplayObject();
         public float width=1920,height=1080,x,y;
+        public bool visible=true,isDisposed,pivotAsAnchor;
+        public float alpha=1f,pivotX,pivotY,scaleX=1f,scaleY=1f;
         public GComponent parent;
-        public UnityEngine.Vector2 TransformPoint(UnityEngine.Vector2 p, GObject dest){
-            for (var cur=this;cur!=null && cur!=dest;cur=cur.parent){p.x+=cur.x;p.y+=cur.y;}
+        public virtual bool onStage => parent!=null && parent.onStage;
+        public UnityEngine.Vector2 GlobalToLocal(UnityEngine.Vector2 p){
+            if(parent!=null)p=parent.GlobalToLocal(p);
+            p.x=(p.x-x)/scaleX;p.y=(p.y-y)/scaleY;
             return p;
+        }
+        public UnityEngine.Vector2 TransformPoint(UnityEngine.Vector2 p, GObject dest){
+            for (var cur=this;cur!=null;cur=cur.parent){
+                p.x=cur.x+cur.scaleX*p.x;p.y=cur.y+cur.scaleY*p.y;
+            }
+            return dest.GlobalToLocal(p);
         }
     }
     public class GComponent : GObject {
-        public bool opaque,visible=true,isDisposed;
+        public bool opaque;
         bool canTouch=true,oldVersion;
         public bool touchable {get=>canTouch;set{canTouch=value;displayObject.touchable=value;}}
         public bool grayed {
@@ -245,12 +265,10 @@ namespace FairyGUI {
         public float displayedAlpha=>visible && onStage ? alpha*(parent?.displayedAlpha??1f) : 0f;
         public string name;
         public int sortingOrder;
-        public float alpha=1f;
         public Events onClick=new Events();
         public System.Collections.Generic.List<GComponent> children = new System.Collections.Generic.List<GComponent>();
         public int numChildren=>children.Count;
         public GObject GetChildAt(int index)=>children[index];
-        public virtual bool onStage => parent!=null && parent.onStage;
         public void AddChild(GComponent c){
             c.RemoveFromParent();
             int i=children.FindIndex(other=>other.sortingOrder>c.sortingOrder);
@@ -259,7 +277,6 @@ namespace FairyGUI {
         }
         public void RemoveFromParent(){parent?.children.Remove(this);parent=null;}
         public void Dispose(){isDisposed=displayObject.isDisposed=true;foreach(var c in children)c.Dispose();}
-        public float scaleX=1f,scaleY=1f;
         public void SetScale(float x,float y){scaleX=x;scaleY=y;}
         public virtual void SetSize(float w,float h){width=w;height=h;} public void SetXY(float a,float b){x=a;y=b;}
     }
@@ -297,7 +314,12 @@ namespace FairyGUI {
     }
     public class GImage:GComponent {}
     public class GMovieClip:GComponent {}
-    public class GLoader:GComponent { public DisplayObject image=new DisplayObject(); }
+    public class GLoader:GComponent {
+        public DisplayObject image=new DisplayObject();
+        public bool showErrorSign,autoSize;
+        public AlignType align;public VertAlignType verticalAlign;public FillType fill;
+        public string url;
+    }
     public class GGraph:GComponent { public void DrawRect(float w,float h,int border,UnityEngine.Color c,UnityEngine.Color bg){SetSize(w,h);} public void DrawRoundRect(float w,float h,UnityEngine.Color c,float[] r){} }
     public class TextFormat { public int size,letterSpacing;public string font;public bool bold;public UnityEngine.Color color; }
     public class GTextField:GComponent {
@@ -385,6 +407,7 @@ namespace GameLogic.Replay {
             return (data[0]==52 ? new Finish {ReplayId="999999"} : finish,missing || data[0]==53 ? null : new object());
         }
         public class PackageData {
+            public long RoomId=19;
             public System.Collections.Generic.List<int> Frames=new System.Collections.Generic.List<int>{1};
             public System.Collections.Generic.List<int> TurnNodes=new System.Collections.Generic.List<int>{1};
         }
@@ -399,7 +422,11 @@ namespace GameLogic.Replay {
 namespace GameLogic {
     using Cysharp.Threading.Tasks;
     public class Room { public bool IsInRoom; }
-    public class SessionData { public bool IsReplay,IsPlaying,IsPaused;public object CurrentPackage; }
+    public class SessionData {
+        public bool IsReplay,IsPlaying,IsPaused;
+        public GameLogic.Replay.ReplayLoader.PackageData CurrentPackage;
+        public RoomInfo CurrentRoom;
+    }
     public class Match {
         public bool InTeam; public int MatchStatus;
         public Match matchData=>this;
@@ -411,6 +438,7 @@ namespace GameLogic {
         public static int premature;
         public static GameLogicManager inst {get { if(!hasInstance)premature++;return singleton; }}
         public Match match=new Match(); public Room room=new Room(); public ReplayLogic replay=new ReplayLogic();
+        public BattleLogic battle;
     }
     public class ReplayLogic {
         public enum ReplayLoadStatus { Success,DownloadFailed,ReadFailed,SaveLimitReached }
@@ -432,17 +460,97 @@ namespace GameLogic {
         public byte[] lastShown;
         public UniTask<bool> ShowReplayResultAsync(byte[] bytes) {
             lastShown=bytes;
-            shows++; Session.CurrentPackage=new object();return opening=new UniTask<bool>();
+            shows++; Session.CurrentPackage=new GameLogic.Replay.ReplayLoader.PackageData();return opening=new UniTask<bool>();
         }
     }
 }
 
+// Offline stand-ins for the battle HUD, playback room and card art.
+public enum CardType { None,Attack,Defend,Effect }
+public class CardView { public string Key;public bool IsVideo; }
+public class CardInfoConfigure {
+    public int Id,Cost=3;public CardType CardType;
+    public string GetImage()=>"card"+Id;
+    public CardView GetBattlePlayerCardView(long id)=>new CardView{Key=GetImage(),IsVideo=Id==7};
+}
+namespace CesiumLoader.SDK.Gameplay {
+    public static class Names { public static string Card(int id,bool withId)=>"牌"+id; }
+}
+namespace UI {
+    public class TextureLoader:FairyGUI.GLoader {
+        public static int loads;
+        public TextureLoader(){displayObject=new FairyGUI.Container();++loads;}
+    }
+    public static class UIHelper {
+        public static CardInfoConfigure GetCardConfigure(int id)=>id==999999 ? null :
+            new CardInfoConfigure {Id=id,CardType=id==1 ? CardType.Attack : id==2 ? CardType.Defend : CardType.Effect};
+    }
+    public class UICom_PlayerInfo:FairyGUI.GComponent {
+        public FairyGUI.GComponent com_Head=new FairyGUI.GComponent(),list_Level=new FairyGUI.GComponent();
+        public UICom_PlayerInfo(){
+            AddChild(com_Head);com_Head.SetSize(92,92);
+            AddChild(list_Level);list_Level.SetXY(105,61);list_Level.SetSize(164,26);
+            SetSize(272,94);
+        }
+    }
+    public class UIBattleInfo_Button_PlayerInfo:FairyGUI.GComponent {
+        public GameLogic.BattlePlayerData PlayerData;
+        public FairyGUI.GComponent com_player=new UICom_PlayerInfo();
+        public FairyGUI.GGraph btn_Head=new FairyGUI.GGraph(),btn_Label=new FairyGUI.GGraph();
+        public UIBattleInfo_Button_PlayerInfo(){
+            AddChild(com_player);SetSize(272,94);
+            AddChild(btn_Head);btn_Head.SetSize(92,92);
+            AddChild(btn_Label);btn_Label.SetXY(92,0);btn_Label.SetSize(177,92);
+        }
+    }
+    public class PlayerSlots:FairyGUI.GComponent {
+        public UIBattleInfo_Button_PlayerInfo com_Player_1,com_Player_2,com_Player_3,com_Player_4;
+        public PlayerSlots(){
+            com_Player_1=Create(0);com_Player_2=Create(1);com_Player_3=Create(2);com_Player_4=Create(3);
+        }
+        UIBattleInfo_Button_PlayerInfo Create(int i){
+            var item=new UIBattleInfo_Button_PlayerInfo();
+            AddChild(item);item.SetXY(12,20+102*i);
+            return item;
+        }
+    }
+    public class BattlePlayers:FairyGUI.GComponent {
+        public PlayerSlots com_Container=new PlayerSlots();
+        public BattlePlayers(){AddChild(com_Container);}
+    }
+    public class UIBattleInfoPanel:FairyGUI.GComponent {
+        public override bool onStage=>true;
+        public BattlePlayers com_BattlePlayer=new BattlePlayers();
+        public UIBattleInfoPanel(){AddChild(com_BattlePlayer);}
+    }
+    public class BattleInfoPanel { public UIBattleInfoPanel UIObject=new UIBattleInfoPanel(); }
+}
+namespace GameLogic {
+    public class BattleLogic { public UI.BattleInfoPanel battleInfo=new UI.BattleInfoPanel(); }
+    public class BattlePlayerData { public RoomPlayer player; }
+    public class RoomPlayer { public long Id;public CardContainer cardContainer=new CardContainer(); }
+    public class CardContainer {
+        public System.Collections.Generic.List<HandCardData> _HandCards=new System.Collections.Generic.List<HandCardData>();
+        public int? reported;
+        public int CardCount=>reported??_HandCards.Count;
+    }
+    public class HandCardData { public int CardId,BattleCost,PurifyNum;public bool IsTemp; }
+    public class RoomInfo {
+        public long Id=19;
+        public int lookups;
+        public RoomPlayer[] players=new RoomPlayer[4];
+        public RoomPlayer GetPlayerById(long id){
+            ++lookups;
+            return System.Array.Find(players,p=>p!=null && p.Id==id);
+        }
+    }
+}
 namespace ReplayByCodeMod.Tests {
     using FairyGUI;
     using GameLogic;
     using GameLogic.Replay;
     using CesiumLoader.SDK.Inputs;
-    public static class Flow {
+    public static partial class Flow {
         static int checks;
         static ReplayController c;
         static void Verify(bool x, string step){if(!x) throw new System.Exception(step);checks++;}
@@ -830,7 +938,7 @@ namespace ReplayByCodeMod.Tests {
             int exits=r.exits;
             Enter("128");Click("TryLegacy");r.opening.status.fault=r.opening.status.IsCompleted=true;c.OnUpdate();
             Verify(r.exits==exits+1 && Editor()!=null,"restore panel on native opening exception");
-            Enter("128");Click("TryLegacy");r.Session.CurrentPackage=new object();
+            Enter("128");Click("TryLegacy");r.Session.CurrentPackage=new ReplayLoader.PackageData();
             r.opening.status.fault=r.opening.status.IsCompleted=true;c.OnUpdate();
             Verify(r.exits==exits+1 && Editor()!=null,"do not clear another session");
             ClickCancel();Frames();
@@ -1373,6 +1481,7 @@ namespace ReplayByCodeMod.Tests {
             EntryCases();
             BackdropCases();
             LegacyPlayCases();
+            ReplayHandsCases();
             LifecycleAndMigrationCases();
             GuiR();
             c.OnUnload();Verify(leaving.isDisposed && Top()==profile && ModChildren()==0 && profile.children.Count==1 && Stage.inst.onKeyDown.handler==null,"cleanup");

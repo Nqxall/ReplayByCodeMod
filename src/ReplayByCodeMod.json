@@ -1,9 +1,9 @@
 {
   "id": "ReplayByCodeMod",
   "name": "回放功能增强",
-  "version": "0.1.14",
+  "version": "0.2.0",
   "author": "Nyxal",
-  "description": "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。",
+  "description": "用对局码或战绩打开回放，查看各角色的手牌。支持备注收藏、独立备份和跨版本试播。",
   "permissions": 449,
   "sdkVersion": "4.6.1",
   "platforms": [
