@@ -26,7 +26,10 @@ namespace UnityEngine {
             writes++; GUIUtility.value=value;
         }}
     }
-    public struct Color { public Color(float r,float g,float b,float a){} }
+    public struct Color {
+        public float r,g,b;
+        public Color(float r,float g,float b,float a){this.r=r;this.g=g;this.b=b;}
+    }
     public enum KeyCode { None, F6, Escape, R, LeftShift, RightShift, LeftControl, RightControl, LeftAlt, RightAlt }
     public static class PlayerPrefs {
         public static string legacy;
@@ -149,7 +152,10 @@ namespace FairyGUI {
     public delegate void EventCallback0();
     public class Events {
         public EventCallback0 action;
-        public EventCallback1 listener;
+        public EventCallback1 listener,capture;
+        public void AddCapture(EventCallback1 cb) { capture+=cb; }
+        public void RemoveCapture(EventCallback1 cb) { capture-=cb; }
+        public void Set(EventCallback0 cb) { listener=capture=null;action=cb; }
         public void Add(EventCallback0 cb) { action+=cb; }
         public void Add(EventCallback1 cb) { listener+=cb; }
         public void Remove(EventCallback1 cb) { listener-=cb; }
@@ -157,6 +163,7 @@ namespace FairyGUI {
     public delegate void EventCallback1(EventContext ctx);
     public class InputEvent { public bool ctrlOrCmd,alt,shift; public UnityEngine.KeyCode keyCode; }
     public class EventContext {
+        public object sender;
         public InputEvent inputEvent=new InputEvent();
         public bool stopped;
         public void StopPropagation(){stopped=true;}
@@ -180,8 +187,32 @@ namespace FairyGUI {
         public KeyEvents onKeyDown=new KeyEvents();
         public bool isDisposed;
     }
-    public class Controller { public int selectedIndex; }
+    public class Controller {
+        public int selectedIndex;
+        public string selectedPage;
+        public bool HasPage(string name)=>name=="disabled" || name=="up" || name=="down";
+    }
+    public class ColorFilter {
+        public DisplayObject target;
+        public UnityEngine.Color tint;
+        public float strength;
+        public void Tint(UnityEngine.Color c,float amount){tint=c;strength=amount;}
+    }
+    public class DisplayObject {
+        public Events onClick=new Events();
+        public bool grayed,isDisposed,touchable=true;
+        ColorFilter colorFilter;
+        public ColorFilter filter {
+            get=>colorFilter;
+            set {
+                if(colorFilter!=null)colorFilter.target=null;
+                colorFilter=value;
+                if(value!=null)value.target=this;
+            }
+        }
+    }
     public class GObject {
+        public DisplayObject displayObject=new DisplayObject();
         public float width=1920,height=1080,x,y;
         public GComponent parent;
         public UnityEngine.Vector2 TransformPoint(UnityEngine.Vector2 p, GObject dest){
@@ -190,7 +221,17 @@ namespace FairyGUI {
         }
     }
     public class GComponent : GObject {
-        public bool opaque,touchable=true,visible=true,isDisposed,grayed;
+        public bool opaque,visible=true,isDisposed;
+        bool canTouch=true,oldVersion;
+        public bool touchable {get=>canTouch;set{canTouch=value;displayObject.touchable=value;}}
+        public bool grayed {
+            get=>oldVersion;
+            set {
+                if(oldVersion==value)return;
+                oldVersion=value;
+                displayObject.grayed=value;
+            }
+        }
         // The game toggles direct child input while fading the content pane.
         bool childInput=true;
         public bool touchableChildes {
@@ -207,6 +248,8 @@ namespace FairyGUI {
         public float alpha=1f;
         public Events onClick=new Events();
         public System.Collections.Generic.List<GComponent> children = new System.Collections.Generic.List<GComponent>();
+        public int numChildren=>children.Count;
+        public GObject GetChildAt(int index)=>children[index];
         public virtual bool onStage => parent!=null && parent.onStage;
         public void AddChild(GComponent c){
             c.RemoveFromParent();
@@ -215,7 +258,7 @@ namespace FairyGUI {
             c.parent=this;
         }
         public void RemoveFromParent(){parent?.children.Remove(this);parent=null;}
-        public void Dispose(){isDisposed=true;foreach(var c in children)c.Dispose();}
+        public void Dispose(){isDisposed=displayObject.isDisposed=true;foreach(var c in children)c.Dispose();}
         public float scaleX=1f,scaleY=1f;
         public void SetScale(float x,float y){scaleX=x;scaleY=y;}
         public virtual void SetSize(float w,float h){width=w;height=h;} public void SetXY(float a,float b){x=a;y=b;}
@@ -248,15 +291,19 @@ namespace FairyGUI {
         public static GRoot inst=new GRoot();
         public GObject focus;
         public System.Collections.Generic.List<Window> stack=new System.Collections.Generic.List<Window>();
-        public int numChildren=>stack.Count;
-        public Window GetChildAt(int i)=>stack[i];
+        public new int numChildren=>stack.Count;
+        public new Window GetChildAt(int i)=>stack[i];
         public Window GetTopWindow()=>stack.Count==0 ? null : stack[stack.Count-1];
     }
+    public class GImage:GComponent {}
+    public class GMovieClip:GComponent {}
+    public class GLoader:GComponent { public DisplayObject image=new DisplayObject(); }
     public class GGraph:GComponent { public void DrawRect(float w,float h,int border,UnityEngine.Color c,UnityEngine.Color bg){SetSize(w,h);} public void DrawRoundRect(float w,float h,UnityEngine.Color c,float[] r){} }
-    public class TextFormat { public int size;public bool bold;public UnityEngine.Color color; }
+    public class TextFormat { public int size,letterSpacing;public string font;public bool bold;public UnityEngine.Color color; }
     public class GTextField:GComponent {
         public TextFormat textFormat=new TextFormat();
         public UnityEngine.Color color; public string text;
+        public float stroke; public UnityEngine.Color strokeColor;
         public AlignType align; public VertAlignType verticalAlign; public AutoSizeType autoSize; public bool singleLine;
     }
     public class GTextInput:GTextField {
@@ -280,10 +327,17 @@ namespace UI {
         public UIAccountInfo_Com_FightInfo com_Fight=new UIAccountInfo_Com_FightInfo();
         public UIAccountInfo_Com_Main(){ AddChild(com_Fight);AddChild(list_FightData); }
     }
+    public class UIAccountInfo_Button_Replay:FairyGUI.GComponent {
+        public FairyGUI.GTextField txt_Play=new FairyGUI.GTextField{touchable=false,text="播放"};
+        public FairyGUI.GImage background=new FairyGUI.GImage{touchable=false};
+        public FairyGUI.Controller states;
+        public FairyGUI.Controller GetController(string name)=>name=="button" ? states : null;
+        public UIAccountInfo_Button_Replay(){AddChild(background);AddChild(txt_Play);}
+    }
     public class UIAccountInfo_Com_FightInfo:FairyGUI.GComponent {
         public FairyGUI.GTextField txt_Time=new FairyGUI.GTextField();
         public FairyGUI.GTextField txt_ReplayId=new FairyGUI.GTextField();
-        public FairyGUI.GComponent btn_ReplayPlay=new FairyGUI.GComponent{visible=false};
+        public UIAccountInfo_Button_Replay btn_ReplayPlay=new UIAccountInfo_Button_Replay{visible=false};
         public FairyGUI.GComponent btn_CopyReplayId=new FairyGUI.GComponent{visible=false};
         public UIAccountInfo_Com_FightInfo(){
             AddChild(txt_Time); AddChild(txt_ReplayId);AddChild(btn_ReplayPlay);AddChild(btn_CopyReplayId);
@@ -416,7 +470,7 @@ namespace ReplayByCodeMod.Tests {
         // Exercise actual overlay order and transforms. Only the top hit and
         // its ancestors receive the click, until a handler stops propagation.
         static GComponent Hit(GComponent node,float x,float y){
-            if(node.isDisposed || !node.visible || !node.touchable)return null;
+            if(node.isDisposed || !node.visible || !node.displayObject.touchable)return null;
             for(int i=node.children.Count-1;i>=0;--i){
                 var child=node.children[i];
                 var found=Hit(child,(x-child.x)/child.scaleX,(y-child.y)/child.scaleY);
@@ -425,9 +479,18 @@ namespace ReplayByCodeMod.Tests {
             return (node.opaque || node is GGraph || node is GTextInput) &&
                 x>=0 && y>=0 && x<node.width && y<node.height ? node : null;
         }
+        static void CaptureClick(GComponent node,EventContext evt){
+            if(node.parent!=null)CaptureClick(node.parent,evt);
+            evt.sender=node;
+            node.onClick.capture?.Invoke(evt);
+            evt.sender=node.displayObject;
+            node.displayObject.onClick.capture?.Invoke(evt);
+        }
         static EventContext DispatchClick(GComponent hit){
             var evt=new EventContext();
+            CaptureClick(hit,evt);
             for(var node=hit;node!=null && !evt.stopped;node=node.parent){
+                evt.sender=node;
                 node.onClick.listener?.Invoke(evt);
                 node.onClick.action?.Invoke();
             }
@@ -537,9 +600,12 @@ namespace ReplayByCodeMod.Tests {
             cover.HideImmediately();c.OnUpdate();
             Verify(Launcher()!=null && Actions()!=null && ModChildren()==2,"immediate return from modal");
             detail.btn_ReplayPlay.grayed=true;c.OnUpdate();
-            Verify(Find(Actions(),"LegacyReplayHint")!=null,"legacy row on first update");
+            var oldPlay=detail.btn_ReplayPlay;
+            Verify(oldPlay.displayObject.onClick.capture!=null && !oldPlay.displayObject.grayed &&
+                Actions().children.Count==1,"native legacy play on first update");
             detail.btn_ReplayPlay.visible=false;c.OnUpdate();
-            Verify(Find(Actions(),"WatchReplayCode")!=null && Find(Actions(),"LegacyReplayHint")==null,
+            Verify(Find(Actions(),"WatchReplayCode")!=null && !oldPlay.isDisposed &&
+                   oldPlay.displayObject.onClick.capture==null && oldPlay.displayObject.grayed,
                    "switch to friend on first update");
             Launcher().onClick.action();c.OnUpdate();
             var editor=Editor();
@@ -914,40 +980,101 @@ namespace ReplayByCodeMod.Tests {
             ClickOutside();Verify(home.opened && Top()==null,"outside close from lobby");
             UI.UIManager.inst.currentPanel=null;profile.Show();Frames();
         }
-        static void LegacyHintCases() {
-            var r=GameLogicManager.inst.replay; int before=r.requests, shows=r.shows;
+        static void LegacyPlayCases() {
+            var r=GameLogicManager.inst.replay;int before=r.requests,shows=r.shows;
             r.cached=false;
-            var ui=new UI.UIAccountInfoWindow(); profile.contentPane=ui;
+            var ui=new UI.UIAccountInfoWindow();profile.contentPane=ui;
             var main=ui.com_Main;var detail=main.com_Fight;var native=detail.btn_ReplayPlay;
-            main.showFight.selectedIndex=1;native.visible=true;native.touchable=false;
+            main.showFight.selectedIndex=1;native.visible=true;native.touchable=false;native.opaque=true;
+            var display=native.displayObject;var face=native.background.displayObject;
+            var title=native.txt_Play;
+            var style=title.textFormat=new TextFormat{size=32,font="profile",bold=true};
+            title.stroke=0.12f;
+            var pressed=new GLoader{touchable=false};
+            var skins=new GComponent{touchable=false};skins.AddChild(pressed);native.AddChild(skins);
+            var other=new GImage{touchable=false};native.AddChild(other);
+            var priorFilter=other.displayObject.filter=new ColorFilter();
+            int nativeClicks=0,versionTips=0,deletes=0;
+            EventCallback0 original=()=>{if(native.grayed)versionTips++;else nativeClicks++;};
+            native.onClick.Set(original);
+            var delete=new GComponent{opaque=true};delete.onClick.Add(()=>deletes++);
+            delete.SetXY(8,native.y);delete.SetSize(174,native.height);detail.AddChild(delete);
+            int cardChildren=detail.children.Count,buttonChildren=native.children.Count;
             detail.txt_ReplayId.text="877661";Frames();
-            Verify(Actions()!=null && Find(Actions(),"LegacyReplayHint")==null,"disabled without graying is not old");
+            var bar=Actions();var save=Find(bar,"SaveReplayCode");
+            Verify(!display.touchable && face.filter==null && display.onClick.capture==null,
+                "touch lock alone does not qualify as legacy");
+            native.grayed=true;c.OnUpdate();
+            var tint=face.filter;
+            Verify(detail.btn_ReplayPlay==native && detail.children.Count==cardChildren &&
+                native.children.Count==buttonChildren && Find(ui,"LegacyReplayPlay")==null &&
+                Find(ui,"LegacyReplayHint")==null,"no replacement, overlay, label or hint");
+            Verify(display.touchable && !display.grayed && native.grayed && native.onClick.action==original &&
+                display.onClick.capture!=null,"enable the existing button and retain the game version flag");
+            Verify(tint!=null && tint.tint.b>tint.tint.r && tint.tint.r>tint.tint.g && tint.strength==1 &&
+                pressed.image.filter!=null && other.displayObject.filter==priorFilter,"purple only on native background art");
+            Verify(native.txt_Play==title && title.textFormat==style && title.text=="播放" && title.stroke==0.12f &&
+                title.displayObject.filter==null && display.filter==null,"original text, stroke and renderer untouched");
+            Verify(Actions()==bar && bar.children.Count==1 && bar.children[0]==save &&
+                ((GTextField)save.children[1]).text=="保存对局码到列表","only existing save action below");
+            DispatchClick(Hit(detail,100,native.y+30));
+            Verify(deletes==1 && Hit(detail,native.x+2,native.y+30)==native &&
+                Hit(detail,native.x+native.width-2,native.y+30)==native,"clicks hit native buttons even at edges");
+            profile.SetSize(1920,888);c.OnUpdate();
+            Verify(Actions()==bar && bar.y+bar.height<=profile.height,"short screens keep a single save row");
+            profile.SetSize(1920,1080);
+            DispatchClick(native);native.grayed=false;c.OnUpdate();
+            Verify(Editor()==null && r.requests==before && !native.isDisposed && !display.touchable &&
+                display.onClick.capture==null && face.filter==null && pressed.image.filter==null &&
+                other.displayObject.filter==priorFilter && Actions()==bar,"cancel pending old play and restore on version change");
+            native.touchable=true;DispatchClick(Hit(detail,260,607));c.OnUpdate();
+            Verify(nativeClicks==1 && r.requests==before,"yellow play retains original click");
+            native.grayed=true;c.OnUpdate();
+            DispatchClick(native);detail.txt_ReplayId.text="877662";native.onClick.Set(original);c.OnUpdate();
+            Verify(Editor()==null && r.requests==before,"switching records cancels the old click");
+            DispatchClick(native);main.list_FightData.touchable=false;Frames();
+            Verify(DispatchClick(native).stopped && face.filter!=null && Actions()==bar &&
+                !bar.touchable && r.requests==before && versionTips==0,"locked list cannot play or show the old warning");
+            main.list_FightData.touchable=true;c.OnUpdate();
+            Verify(Actions()==bar && bar.touchable && r.requests==before,"resume without stale click");
+            DispatchClick(native);ui.touchableChildes=false;c.OnUpdate();
+            Verify(Editor()==null && r.requests==before,"profile fade cancels queued play");
+            ui.touchableChildes=true;c.OnUpdate();
+            DispatchClick(native);native.RemoveFromParent();c.OnUpdate();
+            Verify(display.onClick.capture==null && display.grayed && face.filter==null && !native.isDisposed &&
+                Editor()==null && r.requests==before,"detach removes only mod changes");
+            detail.AddChild(native);c.OnUpdate();
+            native.grayed=false;
+            Verify(!DispatchClick(native).stopped && nativeClicks==2,"yellow play works even before next update");
+            c.OnUpdate();
             native.grayed=true;Frames();
-            var bar=Actions();var link=Find(bar,"LegacyReplayHint");var save=Find(bar,"SaveReplayCode");
-            Verify(link!=null && save!=null && bar.y>=detail.y+native.y+native.height &&
-                link.y+link.height<=save.y && bar.y+bar.height<=profile.height,"old hint below play and above save");
-            profile.SetSize(1920,888);Frames();
-            bar=Actions();link=Find(bar,"LegacyReplayHint");save=Find(bar,"SaveReplayCode");
-            Verify(save.x+save.width<=link.x && bar.y>=detail.y+native.y+native.height &&
-                bar.y+bar.height<=profile.height,"old hint compact layout");
-            profile.SetSize(1920,1080);Frames();
-            Find(Actions(),"LegacyReplayHint").onClick.action();native.grayed=false;Frames();
-            Verify(Editor()==null && r.requests==before && Find(Actions(),"LegacyReplayHint")==null,
-                "same card becomes current before handling tap");
-            native.grayed=true;Frames();Find(Actions(),"LegacyReplayHint").onClick.action();
-            detail.txt_ReplayId.text="877662";Frames();
-            Verify(Editor()==null && r.requests==before,"switching records cancels stale hint click");
             ReplayLoader.finish=new Finish {ReplayId="877662",Version="3.3.0-1.0.0"};
-            Find(Actions(),"LegacyReplayHint").onClick.action();c.OnUpdate();
-            Verify(r.last=="877662" && r.requests==before+1 && native.grayed && !native.touchable,
-                "hint uses current code without changing native button");
+            native.onClick.Set(original); // game refreshes this handler even on the same ID
+            var hit=Hit(ui,detail.x+native.x+80,detail.y+native.y+30);
+            Verify(hit==native && DispatchClick(hit).stopped,"native display capture survives callback refresh");
+            DispatchClick(hit);c.OnUpdate();
+            Verify(r.last=="877662" && r.requests==before+1 && nativeClicks==2 && versionTips==0,
+                "double tap loads once and suppresses only the incompatible-version warning");
             r.fetch.status.IsCompleted=true;c.OnUpdate();
-            Verify(Named("TryLegacy")!=null && r.shows==shows,"old hint preserves confirmation");
+            Verify(Named("TryLegacy")!=null && r.shows==shows,"old play still requires confirmation");
             Click("CancelLegacy");ClickCancel();Frames();
-            native.grayed=false;native.touchable=true;Frames();
-            Verify(Actions().children.Count==1 && Find(Actions(),"SaveReplayCode")!=null,"normal replay shows save only");
-            main.showFight.selectedIndex=0;ReplayLoader.finish=new Finish();Frames();
-            Verify(Actions()==null,"no leftover hint");
+            Verify(r.shows==shows && Editor()==null && face.filter!=null && detail.btn_ReplayPlay==native,
+                "cancel keeps the native button on the old card");
+            var replacement=face.filter=new ColorFilter();
+            main.showFight.selectedIndex=0;ReplayLoader.finish=new Finish();c.OnUpdate();
+            Verify(Actions()==null && face.filter==replacement && display.grayed && display.onClick.capture==null &&
+                native.onClick.action==original && !native.isDisposed,"closing preserves later changes by the game");
+            face.filter=null;main.showFight.selectedIndex=1;
+            native.states=new Controller{selectedPage="disabled"};display.grayed=false;c.OnUpdate();
+            Verify(native.states.selectedPage=="up","native disabled-controller skin returns to up");
+            native.states.selectedPage="selectedDisabled";c.OnUpdate();
+            Verify(native.states.selectedPage=="down","native disabled-controller skin keeps down effect");
+            c.Config.enabled=false;c.OnConfigChanged();
+            Verify(native.states.selectedPage=="disabled" && face.filter==null && display.onClick.capture==null &&
+                !native.isDisposed && native.onClick.action==original,"turning off restores original state and listener");
+            DispatchClick(native);
+            Verify(versionTips==1 && r.requests==before+1,"original warning works when disabled");
+            main.showFight.selectedIndex=0;c.Config.enabled=true;c.OnConfigChanged();Frames();
         }
         static void ReleaseCases() {
             var r=GameLogicManager.inst.replay;
@@ -1245,7 +1372,7 @@ namespace ReplayByCodeMod.Tests {
             ReleaseCases();
             EntryCases();
             BackdropCases();
-            LegacyHintCases();
+            LegacyPlayCases();
             LifecycleAndMigrationCases();
             GuiR();
             c.OnUnload();Verify(leaving.isDisposed && Top()==profile && ModChildren()==0 && profile.children.Count==1 && Stage.inst.onKeyDown.handler==null,"cleanup");

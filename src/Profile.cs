@@ -10,24 +10,23 @@ namespace ReplayByCodeMod
     {
         // The displayed number belongs to the detail card, not the list index.
         // Never resolve it from a player ID or an extra history request.
-        private enum DetailAction { None, Copy, Save, Watch }
+        private enum DetailAction { None, Copy, Save, Watch, Legacy }
         private GComponent actions;
+        private UI.UIAccountInfo_Button_Replay legacyPlay;
+        private readonly System.Collections.Generic.List<ColorFilter> legacyTints =
+            new System.Collections.Generic.List<ColorFilter>();
+        private Controller legacyState;
+        private bool legacyWasGray, legacyWasTouchable, warnedTint;
         private GTextField copyText;
         private Account cardOwner;
         private UI.UIAccountInfo_Com_FightInfo card;
         private string displayedCode, pendingCode;
         private DetailAction pendingAction;
-        private bool warnedCard, nativeActions, legacyActions, compactActions;
+        private bool warnedCard, nativeActions;
 
         private static bool NativeActions(UI.UIAccountInfo_Com_FightInfo view)
         {
             return view.btn_ReplayPlay != null && !view.btn_ReplayPlay.isDisposed && view.btn_ReplayPlay.visible;
-        }
-        // RefreshRecordOperation sets the visible play button's grayed flag
-        // from !shortRecord.IsValidVersion(). Do not change the game's button.
-        private static bool LegacyActions(UI.UIAccountInfo_Com_FightInfo view)
-        {
-            return NativeActions(view) && view.btn_ReplayPlay.onStage && view.btn_ReplayPlay.grayed;
         }
 
         private long restoreCopy;
@@ -59,6 +58,7 @@ namespace ReplayByCodeMod
 
         private void RemoveActions()
         {
+            RemoveLegacyPlay();
             GComponent old = actions;
             actions = null;
             cardOwner = null;
@@ -72,6 +72,110 @@ namespace ReplayByCodeMod
                 old.RemoveFromParent();
                 old.Dispose();
             }
+        }
+
+        private void RemoveLegacyPlay()
+        {
+            if (pendingAction == DetailAction.Legacy)
+            {
+                pendingAction = DetailAction.None;
+                pendingCode = null;
+            }
+            var button = legacyPlay;
+            legacyPlay = null;
+            if (button != null && !button.isDisposed)
+            {
+                var display = button.displayObject;
+                display.onClick.RemoveCapture(OnLegacyPlay);
+                if (!legacyWasTouchable) display.touchable = !button.grayed && button.touchable;
+                // The game may already have reused this button for a current replay.
+                if (button.grayed)
+                {
+                    if (legacyWasGray) display.grayed = true;
+                    if (legacyState != null) legacyState.selectedPage = "disabled";
+                }
+            }
+            legacyState = null;
+            foreach (var tint in legacyTints)
+            {
+                var target = tint.target;
+                if (target != null && !target.isDisposed && target.filter == tint)
+                    target.filter = null;
+            }
+            legacyTints.Clear();
+        }
+
+        // Only tint the native background artwork. Text, strokes and layout
+        // stay under the game's control, including while the button is pressed.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void TintLegacyPlay(GComponent group)
+        {
+            for (int i = 0; i < group.numChildren; ++i)
+            {
+                var child = group.GetChildAt(i);
+                if (child is GTextField) continue;
+                if (!(child is GImage || child is GMovieClip || child is GLoader || child is GGraph))
+                {
+                    if (child is GComponent nested) TintLegacyPlay(nested);
+                    continue;
+                }
+                var loader = child as GLoader;
+                var target = loader == null ? child.displayObject : loader.image;
+                if (target == null || target.isDisposed || target.filter != null) continue;
+                var tint = new ColorFilter();
+                tint.Tint(Ink(0xB073FF), 1f);
+                legacyTints.Add(tint);
+                target.filter = tint;
+            }
+        }
+
+        private void SyncLegacyPlay(bool listBusy)
+        {
+            var button = card.btn_ReplayPlay;
+            bool legacy = NativeActions(card) && button.grayed && button.onStage &&
+                          button.parent != null && button.alpha > 0.001f;
+            if (legacyPlay != null && (!legacy || legacyPlay != button)) RemoveLegacyPlay();
+            if (!legacy || (listBusy && legacyPlay == null)) return;
+
+            var display = button.displayObject;
+            if (legacyPlay == null)
+            {
+                legacyPlay = button;
+                legacyWasGray = display.grayed;
+                legacyWasTouchable = display.touchable;
+                // RefreshRecordOperation replaces button.onClick on each selection.
+                // Capture the native display's click without replacing that handler.
+                display.onClick.AddCapture(OnLegacyPlay);
+                var states = button.GetController("button");
+                if (states != null && states.HasPage("disabled") && states.HasPage("up"))
+                    legacyState = states;
+                try { TintLegacyPlay(button); }
+                catch (Exception e)
+                {
+                    if (!warnedTint) Log.Warn("旧版播放按钮调色失败，保留原生样式和试播入口。" + e.GetType().Name);
+                    warnedTint = true;
+                }
+            }
+            // Preserve the game's version flag so a reused button can be
+            // recognized immediately. Only remove the visual gray effect.
+            if (display.grayed) display.grayed = false;
+            if (!legacyWasTouchable) display.touchable = !listBusy && actions.touchable;
+            if (legacyState != null)
+            {
+                if (legacyState.selectedPage == "disabled") legacyState.selectedPage = "up";
+                else if (legacyState.selectedPage == "selectedDisabled" && legacyState.HasPage("down"))
+                    legacyState.selectedPage = "down";
+            }
+        }
+
+        private void OnLegacyPlay(EventContext context)
+        {
+            var button = legacyPlay;
+            if (button == null || button.isDisposed || !button.grayed || context.sender != button.displayObject)
+                return;
+            context.StopPropagation();
+            if (button == card.btn_ReplayPlay && button.visible && button.onStage)
+                QueueDetail(DetailAction.Legacy);
         }
 
         private static Vector2 ActionsAnchor(GComponent content, UI.UIAccountInfo_Com_FightInfo detail, bool native)
@@ -123,6 +227,7 @@ namespace ReplayByCodeMod
                     actions.touchable = false;
                     displayedCode = pendingCode = null;
                     pendingAction = DetailAction.None;
+                    SyncLegacyPlay(true);
                 }
                 return;
             }
@@ -132,11 +237,8 @@ namespace ReplayByCodeMod
                 return;
             }
             bool native = NativeActions(detail);
-            bool legacy = LegacyActions(detail);
             Vector2 anchor = ActionsAnchor(content, detail, native);
-            bool compact = legacy && anchor.y + 108f > content.height - 8f;
-            if (actions != null && (native != nativeActions || legacy != legacyActions || compact != compactActions))
-                RemoveActions();
+            if (actions != null && native != nativeActions) RemoveActions();
             if (actions == null)
             {
                 cardOwner = account;
@@ -144,9 +246,7 @@ namespace ReplayByCodeMod
                 actions = new GComponent();
                 actions.name = "ReplayByCodeActions";
                 nativeActions = native;
-                legacyActions = legacy;
-                compactActions = compact;
-                actions.SetSize(native && !legacy ? 220 : 376, legacy && !compact ? 108 : 52);
+                actions.SetSize(native ? 220 : 376, 52);
                 actions.sortingOrder = 110;
                 GTextField label;
                 if (!native)
@@ -154,15 +254,8 @@ namespace ReplayByCodeMod
                     Button(actions, 0, 0, 132, CopyLabel, 0x233452, 0xFFFFFF,
                            QueueCopy, out copyText, 52, 20).name = "CopyReplayCode";
                 }
-                if (legacy)
-                {
-                    Button(actions, compact ? 104 : 0, 0, compact ? 272 : 376,
-                           compact ? "回放功能增强 · 试播旧回放" : "回放功能增强 · 点此试播旧版回放",
-                           0x233452, 0x83F4DA, QueueWatch, out label, compact ? 52 : 48, 20).name = "LegacyReplayHint";
-                }
-                int saveX = !native ? 140 : legacy && !compact ? 78 : 0;
-                Button(actions, saveX, legacy && !compact ? 56 : 0, native && !compact ? 220 : 94,
-                       native && !compact ? "保存对局码到列表" : "保存", 0xFFCA56, 0x312407,
+                Button(actions, native ? 0 : 140, 0, native ? 220 : 94,
+                       native ? "保存对局码到列表" : "保存", 0xFFCA56, 0x312407,
                        QueueSave, out label, 52, 20).name = "SaveReplayCode";
                 if (!native)
                 {
@@ -184,6 +277,7 @@ namespace ReplayByCodeMod
             }
             PlaceActions(content, anchor);
             actions.touchable = content.touchableChildes;
+            SyncLegacyPlay(false);
         }
 
         private void QueueCopy() { QueueDetail(DetailAction.Copy); }

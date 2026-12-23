@@ -14,7 +14,7 @@ using UnityEngine.SceneManagement;
 using Account = UI.AccountInfoWindow;
 using LoadResult = System.ValueTuple<byte[], GameLogic.ReplayLogic.ReplayLoadStatus>;
 
-[assembly: ModManifest("回放功能增强", "0.1.13", "Nyxal",
+[assembly: ModManifest("回放功能增强", "0.1.14", "Nyxal",
     "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。",
     Permissions = ModPermission.ReadGameState |
                   ModPermission.Input | ModPermission.UI | ModPermission.FileSystem,
@@ -42,7 +42,7 @@ namespace ReplayByCodeMod
     public sealed partial class ReplayController : ModBase
     {
         public override string Name { get { return "回放功能增强"; } }
-        public override string Version { get { return "0.1.13"; } }
+        public override string Version { get { return "0.1.14"; } }
         public override string Author { get { return "Nyxal"; } }
         public override string Description { get { return "输入或粘贴对局码，从战绩页查看原生回放。支持备注收藏、独立备份和跨版本试播。"; } }
 
