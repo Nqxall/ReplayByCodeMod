@@ -41,7 +41,16 @@ Confirm-ReplayTest ($type.GetMethod('OnConfigChanged').DeclaringType -eq $type) 
 $settings = Get-Content -LiteralPath (Join-Path $ModDir 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 Confirm-ReplayTest ($settings.Enabled -eq $true -and $settings.OpenPanelKey -ceq 'R' -and $settings.PageSize -eq 4) 'default settings'
 Confirm-ReplayTest ($settings.ShowReplayHands -eq $true -and $settings.ReplayHandRows -eq 2) 'visible double row replay hands by default'
-foreach ($key in 'Enabled','OpenPanelKey','PageSize','ShowReplayHands','ReplayHandRows') {
+Confirm-ReplayTest ($settings.ShowRecordUid -eq $true) 'match UID display enabled by default'
+$rankSource=$type.GetNestedType('RankSource',[Reflection.BindingFlags]'NonPublic')
+$rankRows=$rankSource.GetField('Rows',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
+Confirm-ReplayTest ($rankRows -and $rankRows.DeclaringType.FullName -ceq 'UI.AccountInfoWindow' -and
+    $rankRows.FieldType.GetGenericTypeDefinition() -eq [System.Collections.Generic.List`1] -and
+    $rankRows.FieldType.GetGenericArguments()[0] -eq $asm.GetType('GameLogic.RecordRank',$true)) 'native ordered player records'
+$career=$rankSource.GetField('Career',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
+Confirm-ReplayTest ($career -and $career.DeclaringType.FullName -ceq 'UI.AccountInfoWindow' -and
+    $career.FieldType -eq $asm.GetType('GameLogic.PlayerCareer',$true)) 'native player profile refresh'
+foreach ($key in 'Enabled','OpenPanelKey','PageSize','ShowReplayHands','ReplayHandRows','ShowRecordUid') {
     Confirm-ReplayTest (![string]::IsNullOrWhiteSpace($settings._comments.$key.'zh-Hans')) "config doc $key"
 }
 Confirm-ReplayTest (Test-Path -LiteralPath (Join-Path $ModDir 'README.md') -PathType Leaf) 'included instructions'

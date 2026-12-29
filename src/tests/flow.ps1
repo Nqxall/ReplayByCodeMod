@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 $source=Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\ReplayByCodeMod.cs') -Raw -Encoding UTF8
 $rules=Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Rules.cs') -Raw -Encoding UTF8
-foreach ($name in 'Profile.cs','ReplayHands.cs','SavedPanel.cs','Bookmarks.cs','LocalReplays.cs') {
+foreach ($name in 'Profile.cs','ProfileUids.cs','PlayerProfile.cs','ProfileVisit.cs','ReplayHands.cs','SavedPanel.cs','Bookmarks.cs','LocalReplays.cs') {
     $file = Join-Path (Join-Path $PSScriptRoot '..') $name
     if (Test-Path -LiteralPath $file) {
         $extra = Get-Content -LiteralPath $file -Raw -Encoding UTF8

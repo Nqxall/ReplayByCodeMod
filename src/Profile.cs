@@ -32,10 +32,8 @@ namespace ReplayByCodeMod
         private long restoreCopy;
         private const string CopyLabel = "复制对局码";
 
-        private static string ReadVisibleCode(GComponent content, out UI.UIAccountInfo_Com_FightInfo detail,
-                                              out bool listBusy)
+        private static UI.UIAccountInfo_Com_FightInfo VisibleFight(GComponent content, out bool listBusy)
         {
-            detail = null;
             listBusy = false;
             var win = content as UI.UIAccountInfoWindow;
             if (win == null) return null;
@@ -46,14 +44,10 @@ namespace ReplayByCodeMod
             var view = main.com_Fight;
             if (view == null || view.isDisposed || !view.visible || !view.onStage || view.alpha <= 0.001f)
                 return null;
-            var id = view.txt_ReplayId;
-            if (id == null || id.isDisposed || !id.visible || !id.onStage || id.alpha <= 0.001f)
-                return null;
-            detail = view;
             // History locks the list while the previous card remains visible.
             // Local replays finish the same operation within one game update.
             listBusy = !main.list_FightData.touchable;
-            return listBusy ? null : Rules.Parse(id.text);
+            return view;
         }
 
         private void RemoveActions()
@@ -212,9 +206,11 @@ namespace ReplayByCodeMod
 
         private void SyncActions(Account account, GComponent content)
         {
-            UI.UIAccountInfo_Com_FightInfo detail;
             bool listBusy;
-            string code = ReadVisibleCode(content, out detail, out listBusy);
+            var detail = VisibleFight(content, out listBusy);
+            SyncRecordUids(account, detail, listBusy);
+            if (detail != null && !Drawn(detail.txt_ReplayId)) { detail = null; listBusy = false; }
+            string code = detail == null || listBusy ? null : Rules.Parse(detail.txt_ReplayId.text);
             if (actions != null && (actions.isDisposed || actions.parent != content ||
                 cardOwner != account || detail != card))
                 RemoveActions();
@@ -286,7 +282,7 @@ namespace ReplayByCodeMod
 
         private void QueueDetail(DetailAction action)
         {
-            if (disposed || phase != Phase.Idle || panel != null || actions == null || !actions.touchable ||
+            if (disposed || phase != Phase.Idle || panel != null || openingPlayer != null || actions == null || !actions.touchable ||
                 pendingAction != DetailAction.None || displayedCode == null) return;
             pendingAction = action;
             pendingCode = displayedCode;

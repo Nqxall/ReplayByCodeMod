@@ -8,12 +8,12 @@
 
 ## 安装与更新
 
-本包为 **v0.2.0**，面向 .NET Standard 2.0，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) SDK 4.6.1 构建。
+本包为 **v0.2.1**，面向 .NET Standard 2.0，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) SDK 4.6.1 构建。
 
 **Windows 安装步骤**
 
 1. 完全退出游戏，确认已安装 CesiumLoader。
-2. 使用 `ReplayByCodeMod-0.2.0.zip` 安装包。可在[项目发布页](https://github.com/Nqxall/ReplayByCodeMod/releases)查看已发布版本。带 `-source` 的压缩包供开发者使用。
+2. 使用 `ReplayByCodeMod-0.2.1.zip` 安装包。可在[项目发布页](https://github.com/Nqxall/ReplayByCodeMod/releases)查看已发布版本。带 `-source` 的压缩包供开发者使用。
 3. 解压后把整个 `ReplayByCodeMod` 文件夹放进游戏目录下的 `AstralParty_ModLoader\mods\`。升级时保留已有的 `data` 目录和自定义 `config.json`，覆盖其他同名文件。
 4. 重启游戏。在大厅按 **R**，或点击个人信息页顶部的 **回放功能增强  R**。
 
@@ -31,7 +31,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.dll
 AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 ```
 
-在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.2.0 已就绪`，可以确认加载的版本。
+在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.2.1 已就绪`，可以确认加载的版本。
 
 </details>
 
@@ -57,6 +57,13 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 - 已确认的下载和备份可在同一场景继续完成。切换场景、停用或卸载模组会清理待处理请求，建议等到备份完成再离开大厅。
 - 如果正在组队、匹配、房间或对局中，请先回到大厅。
 
+## 在战绩里查看玩家
+
+- 点昵称下方的 **UID** 或旁边的复制图标，只复制数字。
+- 点玩家所在行，等游戏显示 **举报** 和 **拉黑** 后，再点同一行除 UID 外的任意位置，就能打开该玩家的原生资料页。两次点击不用连着按。改点另一行会先选中那位玩家。
+- 关闭资料页就能回到刚才那局，战绩列表仍在原来的位置。连续打开多位玩家的资料时，可以逐层返回。
+- 匿名模式和机器人所在行不显示 UID。游戏没有显示举报和拉黑时，不会触发资料跳转。
+
 ## 设置
 
 可在工具箱或模组目录下的 `config.json` 中修改。加载器重载配置后生效。
@@ -68,6 +75,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 | `PageSize` | `4` | 收藏及本地回放每页显示 1 到 4 条 |
 | `ShowReplayHands` | `true` | 记录回放界面中手牌开关的选择，设为 `false` 隐藏手牌并保留开关 |
 | `ReplayHandRows` | `2` | 默认双排，设为 `1` 改为单排，设为 `0` 同时停用手牌和开关 |
+| `ShowRecordUid` | `true` | 设为 `false` 可隐藏战绩 UID，关闭复制和资料跳转，恢复原来的两行排版 |
 
 ## 收藏与备份
 
@@ -127,7 +135,8 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\data\Replays\对局码.replay
 原生文件按 `对局码\对局码` 存放，独立备份命名为 `对局码.replay`。如果之前把原生回放移到了别处，可将与号码文件夹同名的数字文件**复制**到备份目录，给副本加上 `.replay` 后缀，再重新打开本地列表。请保留原件，避免覆盖同名文件。
 
 - 使用同一模组目录的多个游戏账号会共用这份列表。
-- 模组不上传收藏、备注或本地回放。需要下载时调用游戏原生功能。模组仅在点 **粘贴** 时读取系统剪贴板，点 **复制对局码** 时写入。不会记录剪贴板原文。
+- 模组不上传收藏、备注或本地回放。需要下载时调用游戏原生功能。模组仅在点 **粘贴** 时读取系统剪贴板，点 **复制对局码** 或战绩 **UID** 时写入。不会记录剪贴板原文。
+- 显示、复制 UID 只使用当前战绩。主动查看资料时，模组优先使用游戏已有的名片，缺少时通过游戏自带的玩家搜索获取名片，再由游戏打开资料页。公开范围由游戏决定，模组不另存玩家资料。
 - 原始回放可能包含玩家标识。提交问题时建议提供游戏版本、模组版本和复现步骤。请先遮住对局码、UID、昵称及本机路径，再分享截图或相关日志片段。
 - 两份文件都在同一台设备上。重装或清理游戏数据之前，请把重要回放另存到其他位置。
 
@@ -135,7 +144,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\data\Replays\对局码.replay
 
 | 权限 | 用途 |
 | --- | --- |
-| `ReadGameState` | 读取当前页面、选中的对局码及游戏状态 |
+| `ReadGameState` | 读取当前页面、选中的对局码、战绩玩家和游戏状态 |
 | `Input`、`UI` | 处理快捷键和面板交互 |
 | `FileSystem` | 只读访问游戏原生 `Temp/Replay` 和旧版独立备份。模组自己的新文件只写入模组目录 |
 

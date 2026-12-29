@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
     <AssemblyName>ReplayByCodeMod</AssemblyName>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <LangVersion>latest</LangVersion>
     <SdkDir Condition="'$(Game)' != ''">$(Game)\AstralParty_ModLoader\sdk</SdkDir>
@@ -14,6 +14,9 @@
     <Compile Include="Rules.cs" />
     <Compile Include="ReplayByCodeMod.cs" />
     <Compile Include="Profile.cs" />
+    <Compile Include="ProfileUids.cs" />
+    <Compile Include="PlayerProfile.cs" />
+    <Compile Include="ProfileVisit.cs" />
     <Compile Include="ReplayHands.cs" />
     <Compile Include="SavedPanel.cs" />
     <Compile Include="Bookmarks.cs" />

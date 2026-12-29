@@ -82,12 +82,12 @@ namespace CesiumLoader.SDK.Configuration {
     public class ModConfigDefaultsAttribute:System.Attribute {}
     public class ConfigDoc { public static ConfigDoc Of(string text)=>new ConfigDoc(); }
     public class ModConfig {
-        public bool enabled=true,showHands=true,saveOk=true;
+        public bool enabled=true,showHands=true,showUid=true,saveOk=true;
         public int writes;
         public string key="R";
         public int size=4,handRows=2;
         public bool SetDefault<T>(string key,T value,ConfigDoc doc)=>true;
-        public bool GetBool(string name,bool fallback)=>name=="ShowReplayHands" ? showHands : enabled;
+        public bool GetBool(string name,bool fallback)=>name=="ShowReplayHands" ? showHands : name=="ShowRecordUid" ? showUid : enabled;
         public void Set<T>(string name,T value){
             if(name!="ShowReplayHands")throw new System.Exception("Unexpected config write");
             showHands=(bool)(object)value;
@@ -132,6 +132,7 @@ namespace CesiumLoader.SDK.Mods {
     }
 }
 namespace Cysharp.Threading.Tasks {
+    public class UniTask : UniTask<bool> { }
     public class UniTask<T> {
         public class Awaiter {
             public T value;
@@ -170,7 +171,7 @@ namespace FairyGUI {
     public delegate void EventCallback1(EventContext ctx);
     public class InputEvent { public bool ctrlOrCmd,alt,shift; public UnityEngine.KeyCode keyCode; }
     public class EventContext {
-        public object sender;
+        public object sender,initiator;
         public InputEvent inputEvent=new InputEvent();
         public bool stopped;
         public void StopPropagation(){stopped=true;}
@@ -208,6 +209,8 @@ namespace FairyGUI {
         public void Tint(UnityEngine.Color c,float amount){tint=c;strength=amount;}
     }
     public class DisplayObject {
+        public GObject gOwner;
+        public void Dispose(){isDisposed=true;gOwner=null;}
         public Events onClick=new Events();
         public bool grayed,isDisposed,touchable=true;
         ColorFilter colorFilter;
@@ -221,7 +224,10 @@ namespace FairyGUI {
         }
     }
     public class Container:DisplayObject { public UnityEngine.Rect? clipRect; }
+    public static class GTween { public static void Kill(object target,bool complete){} }
     public class GObject {
+        public object data;
+        public string tooltips;
         public DisplayObject displayObject=new DisplayObject();
         public float width=1920,height=1080,x,y;
         public bool visible=true,isDisposed,pivotAsAnchor;
@@ -267,6 +273,7 @@ namespace FairyGUI {
         public int sortingOrder;
         public Events onClick=new Events();
         public System.Collections.Generic.List<GComponent> children = new System.Collections.Generic.List<GComponent>();
+        public void RemoveEventListeners(){onClick=new Events();}
         public int numChildren=>children.Count;
         public GObject GetChildAt(int index)=>children[index];
         public void AddChild(GComponent c){
@@ -302,7 +309,7 @@ namespace FairyGUI {
             int i=stack.FindIndex(w=>w.sortingOrder>sortingOrder);
             stack.Insert(i<0?stack.Count:i,this);
         }
-        public void HideImmediately(){isShowing=false;GRoot.inst.stack.Remove(this);}
+        public virtual void HideImmediately(){isShowing=false;GRoot.inst.stack.Remove(this);}
     }
     public class GRoot : GComponent {
         public static GRoot inst=new GRoot();
@@ -320,7 +327,11 @@ namespace FairyGUI {
         public AlignType align;public VertAlignType verticalAlign;public FillType fill;
         public string url;
     }
-    public class GGraph:GComponent { public void DrawRect(float w,float h,int border,UnityEngine.Color c,UnityEngine.Color bg){SetSize(w,h);} public void DrawRoundRect(float w,float h,UnityEngine.Color c,float[] r){} }
+    public class GGraph:GComponent {
+        public bool DisposeCirMovie;
+        public void DrawRect(float w,float h,int border,UnityEngine.Color c,UnityEngine.Color bg){SetSize(w,h);}
+        public void DrawRoundRect(float w,float h,UnityEngine.Color c,float[] r){}
+    }
     public class TextFormat { public int size,letterSpacing;public string font;public bool bold;public UnityEngine.Color color; }
     public class GTextField:GComponent {
         public TextFormat textFormat=new TextFormat();
@@ -338,16 +349,54 @@ namespace FairyGUI {
         public void RequestFocus(){focused=onStage;}
     }
 }
+public enum UIWindowType { AccountInfo=300 }
+public enum UIType { Window=2 }
 namespace UI {
+    public class UICom_Loader_PlayerLabel:FairyGUI.GComponent {
+        public FairyGUI.GGraph loader_Video=new FairyGUI.GGraph();
+        public UICom_Loader_PlayerLabel(){
+            loader_Video.touchable=false;loader_Video.SetSize(480,96);AddChild(loader_Video);
+        }
+    }
+    public class UICom_PlayerLabel_Loader:FairyGUI.GComponent {
+        public UICom_Loader_PlayerLabel com_Loader=new UICom_Loader_PlayerLabel();
+        public UICom_PlayerLabel_Loader(){AddChild(com_Loader);}
+    }
+    public class UICom_PlayerLabel:FairyGUI.GComponent {
+        public UICom_PlayerLabel_Loader loader_Label=new UICom_PlayerLabel_Loader();
+        public UICom_PlayerLabel(){AddChild(loader_Label);}
+        public string background;
+        public int renders;
+    }
+    public static class CriMovieManager { public static bool hasInstance=true; }
+    public static class CommonUIManager {
+        // Native video lifetime is scoped to the window type, not its instance.
+        static System.Collections.Generic.HashSet<UICom_PlayerLabel> videos=new System.Collections.Generic.HashSet<UICom_PlayerLabel>();
+        public static void RendererLabel(UIType type,int key,UICom_PlayerLabel label,string url,bool video){
+            if(type!=UIType.Window || key!=(int)UIWindowType.AccountInfo)throw new System.Exception("wrong label owner");
+            label.renders++;label.background=url;
+            label.loader_Label.com_Loader.loader_Video.DisposeCirMovie=!video;
+            if(video)videos.Add(label);else videos.Remove(label);
+        }
+        public static void StopAccountVideos(){
+            foreach(var label in videos){
+                label.background=null;
+                label.loader_Label.com_Loader.loader_Video.DisposeCirMovie=true;
+            }
+            videos.Clear();
+        }
+    }
     public class UIAccountInfoWindow:FairyGUI.GComponent {
         public UIAccountInfo_Com_Main com_Main=new UIAccountInfo_Com_Main();
         public UIAccountInfoWindow(){AddChild(com_Main);}
     }
     public class UIAccountInfo_Com_Main:FairyGUI.GComponent {
         public FairyGUI.Controller showFight=new FairyGUI.Controller();
+        public FairyGUI.Controller dataType=new FairyGUI.Controller();
         public FairyGUI.GComponent list_FightData=new FairyGUI.GComponent();
         public UIAccountInfo_Com_FightInfo com_Fight=new UIAccountInfo_Com_FightInfo();
-        public UIAccountInfo_Com_Main(){ AddChild(com_Fight);AddChild(list_FightData); }
+        public FairyGUI.GComponent com_Label=new UICom_PlayerLabel();
+        public UIAccountInfo_Com_Main(){ AddChild(com_Fight);AddChild(list_FightData);AddChild(com_Label); }
     }
     public class UIAccountInfo_Button_Replay:FairyGUI.GComponent {
         public FairyGUI.GTextField txt_Play=new FairyGUI.GTextField{touchable=false,text="播放"};
@@ -356,7 +405,20 @@ namespace UI {
         public FairyGUI.Controller GetController(string name)=>name=="button" ? states : null;
         public UIAccountInfo_Button_Replay(){AddChild(background);AddChild(txt_Play);}
     }
+    public class UIAccountInfo_Button_RankInfo:FairyGUI.GComponent {
+        public FairyGUI.GTextField txt_PlayerNick=new FairyGUI.GTextField{autoSize=FairyGUI.AutoSizeType.Shrink,touchable=false};
+        public FairyGUI.GTextField txt_HeroNick=new FairyGUI.GTextField{autoSize=FairyGUI.AutoSizeType.Shrink,touchable=false};
+        public UIAccountInfo_Button_RankInfo(){
+            opaque=true;SetSize(368,116);
+            txt_PlayerNick.SetXY(204,57);txt_PlayerNick.SetSize(147,37);txt_PlayerNick.textFormat.size=26;
+            txt_HeroNick.SetXY(217,21);txt_HeroNick.SetSize(126,35);txt_HeroNick.textFormat.size=20;
+            AddChild(txt_PlayerNick);AddChild(txt_HeroNick);
+        }
+    }
     public class UIAccountInfo_Com_FightInfo:FairyGUI.GComponent {
+        public FairyGUI.GComponent btn_Accuse=new FairyGUI.GComponent{visible=false};
+        public FairyGUI.GComponent btn_Block=new FairyGUI.GComponent{visible=false};
+        public UIAccountInfo_Button_RankInfo com_FirstLabel,com_SecondLabel,com_ThirdLabel,com_ForthLabel;
         public FairyGUI.GTextField txt_Time=new FairyGUI.GTextField();
         public FairyGUI.GTextField txt_ReplayId=new FairyGUI.GTextField();
         public UIAccountInfo_Button_Replay btn_ReplayPlay=new UIAccountInfo_Button_Replay{visible=false};
@@ -377,9 +439,9 @@ namespace UI {
         public void ShowNotice(){if(!isShowing) Show();messageVisible=true;}
         public void ExpireNotice(){messageVisible=false;}
     }
-    public interface IBasePanel {bool IsOpen();}
+    public interface IBasePanel {bool IsOpen();void LoseFocus();}
     public class UIHomePanel:FairyGUI.GComponent {public override bool onStage=>true;}
-    public class HomePanel:IBasePanel {public bool opened=true;public bool IsOpen()=>opened;public UIHomePanel UIObject=new UIHomePanel();}
+    public class HomePanel:IBasePanel {public bool opened=true;public bool IsOpen()=>opened;public void LoseFocus(){}public UIHomePanel UIObject=new UIHomePanel();}
     public class UIManager {
         public static bool hasInstance=true;
         private static UIManager singleton=new UIManager();
@@ -388,12 +450,95 @@ namespace UI {
         public IBasePanel currentPanel;
     }
     public class AccountInfoWindow:BaseWindow {
+        public bool initialized=true;
+        public static bool failNext,delayNext;
+        public static AccountInfoWindow delayed;
+        public Cysharp.Threading.Tasks.UniTask waiting;
+        private GameLogic.PlayerCareer playerCareer=new GameLogic.PlayerCareer();
+        public GameLogic.PlayerCareer Career=>playerCareer;
+        private System.Collections.Generic.List<GameLogic.RecordRank> rankData;
+        public System.Collections.Generic.List<GameLogic.RecordRank> Ranks {get=>rankData;set=>rankData=value;}
         public AccountInfoWindow(){ sortingOrder=300;contentPane=new UIAccountInfoWindow(); }
+        public AccountInfoWindow(UIWindowType type):this(){}
+        public Cysharp.Threading.Tasks.UniTask TryShowAsync(GameLogic.PlayerCareer career){
+            playerCareer=career;
+            var task=new Cysharp.Threading.Tasks.UniTask();
+            if(!isShowing){
+                if(delayNext){delayNext=false;delayed=this;waiting=task;return task;}
+                if(failNext){failNext=false;task.status.fault=true;}
+                else {
+                    Show();
+                    var label=(UICom_PlayerLabel)((UIAccountInfoWindow)contentPane).com_Main.com_Label;
+                    CommonUIManager.RendererLabel(UIType.Window,(int)UIWindowType.AccountInfo,label,career._LabelData.Item1,career._LabelData.Item2);
+                }
+            }
+            task.status.IsCompleted=true;
+            return task;
+        }
+        public override void HideImmediately(){
+            if(isShowing)CommonUIManager.StopAccountVideos();
+            base.HideImmediately();
+        }
         public void QuitInfoWindow(){HideImmediately();}
     }
 }
 namespace Core {
-    public class GameSettings { public static string APP_VERSION="3.3.0",RES_VERSION="2.0.0"; }
+    public class GameSettings { public static string APP_VERSION="3.3.0",RES_VERSION="2.0.0"; public static bool IncoverMode; }
+}
+namespace Core.Net {
+    public class RPCAsyncResult { public int errId; }
+    public class NetManager {
+        public static bool hasInstance=true;
+        public static NetManager inst=new NetManager();
+        public bool IsConnected=true;
+    }
+}
+namespace party.model {
+    public class PlayerFightData { public string Name;public long PlayerId; }
+}
+namespace GameLogic {
+    public class RecordRank { public party.model.PlayerFightData data; }
+    public class PlayerCareer {
+        public long playerId;
+        public int _LV,StandingPainting,praiseNum;
+        public string _HeadIcon;
+        public (string,bool) _LabelData;
+        public bool isShowData,isShowFight;
+        public object acheveIds,Records,statistics,recordDetail;
+        private string nick;
+        public string GetNick(bool showRemark)=>nick;
+        public void UpdateBaseInfo(string name,int level,string icon,(string,bool) label){
+            nick=name;_LV=level;_HeadIcon=icon;_LabelData=label;
+        }
+    }
+    public class FriendData {
+        public long playerId;
+        public string Nick="当前昵称",HeadURL="avatar";
+        public int LV=46;
+        public (string,bool) Label=("label",true);
+    }
+    public class FriendLogic {
+        public int searches;
+        public long last;
+        public FriendData known;
+        public System.Action<Core.Net.RPCAsyncResult> complete;
+        public bool TryGetFriendData(long id,out FriendData value){
+            value=known?.playerId==id ? known : null;
+            return value!=null;
+        }
+        public void RequestSearchPlayerC2S(long id,System.Action<Core.Net.RPCAsyncResult> done){
+            searches++;last=id;complete=done;
+        }
+    }
+    public class AccountLogic {
+        public int visits;
+        public long last;
+        public string title;
+        public System.Action complete;
+        public void RequestGetShowPlayerC2S(long id,string nick,int lv,string head,(string,bool) label,System.Action done){
+            visits++;last=id;title=nick;complete=done;
+        }
+    }
 }
 namespace GameLogic.Replay {
     public class Finish { public string ReplayId="123", Version="3.3.0-2.0.0"; }
@@ -433,6 +578,8 @@ namespace GameLogic {
         public bool CheckOperateForMatch()=>!InTeam;
     }
     public class GameLogicManager {
+        public FriendLogic friend=new FriendLogic();
+        public AccountLogic account=new AccountLogic();
         public static bool hasInstance=true;
         private static GameLogicManager singleton=new GameLogicManager();
         public static int premature;
@@ -595,7 +742,8 @@ namespace ReplayByCodeMod.Tests {
             node.displayObject.onClick.capture?.Invoke(evt);
         }
         static EventContext DispatchClick(GComponent hit){
-            var evt=new EventContext();
+            hit.displayObject.gOwner=hit;
+            var evt=new EventContext{initiator=hit.displayObject};
             CaptureClick(hit,evt);
             for(var node=hit;node!=null && !evt.stopped;node=node.parent){
                 evt.sender=node;
@@ -651,6 +799,271 @@ namespace ReplayByCodeMod.Tests {
             Verify(Launcher()!=null && Actions()!=null,"restore entry when true blockers leave");
             native.visible=false;
             return tips;
+        }
+        static void PlayerClickCases(UI.UIAccountInfo_Com_Main main,UI.UIAccountInfo_Button_RankInfo[] slots,long[] ids){
+            var d=main.com_Fight;
+            var game=GameLogicManager.inst;
+            var friends=game.friend;
+            var account=game.account;
+            var shared=profile.Career;
+            var records=shared.Records=new object();
+            var original=shared.recordDetail=new object();
+            shared.playerId=ids[0];shared.isShowFight=true;
+            shared.UpdateBaseInfo("原来的玩家",32,"原头像",("原名片",true));
+            var originalLabel=(UI.UICom_PlayerLabel)main.com_Label;
+            UI.CommonUIManager.RendererLabel(UIType.Window,(int)UIWindowType.AccountInfo,originalLabel,"原名片",true);
+            main.dataType.selectedIndex=1;
+            main.list_FightData.SetXY(10,-170);
+            void Receive(long id,bool animated=true){
+                // The server fills the reused player object, then the game
+                // supplies the base info and rebinds its cached root window.
+                shared.playerId=id;shared.Records=new object();shared.isShowFight=false;
+                account.complete();
+                shared.UpdateBaseInfo("目标"+id,45,"新头像",("新名片",animated));
+                profile.TryShowAsync(shared).GetAwaiter().GetResult();
+                c.OnUpdate();
+            }
+            int before=UnityEngine.GUIUtility.writes, native=0;
+            string old=UnityEngine.GUIUtility.value;
+            d.AddChild(d.btn_Accuse);d.AddChild(d.btn_Block);
+            for(int i=0;i<slots.Length;i++){
+                int index=i;
+                // The game reassigns onClick, then fills both native buttons on the first click.
+                slots[i].onClick.Set(()=>{
+                    native++;
+                    var data=profile.Ranks[index].data;
+                    d.btn_Accuse.data=data.PlayerId;
+                    d.btn_Block.data=data;
+                    d.btn_Accuse.visible=d.btn_Block.visible=true;
+                });
+            }
+            bool Tap(int i,float x,float y)=>DispatchClick(Hit(slots[i],x,y)).stopped;
+            string Caption(int i)=>((GTextField)Find(slots[i],"ReplayByCodeUid")).text;
+            Verify(Tap(3,239,82),"copy before selecting a player");
+            c.OnUpdate();
+            Verify(UnityEngine.GUIUtility.value==ids[3].ToString() && Caption(3)=="已复制 UID" && native==0 &&
+                   friends.searches==0 && account.visits==0,"long decimal UID only, no network or menu");
+            Verify(!Tap(0,225,54) && native==1 && (long)d.btn_Accuse.data==ids[0],"name first selects native target");
+            c.OnUpdate();
+            Verify(Tap(0,344,84),"copy icon when menu already open");
+            c.OnUpdate();
+            Verify(UnityEngine.GUIUtility.value==ids[0].ToString() && native==1 && friends.searches==0,"copy cannot open profile");
+            int reports=0,blocks=0;
+            d.btn_Accuse.onClick.action=()=>reports++;d.btn_Block.onClick.action=()=>blocks++;
+            DispatchClick(d.btn_Accuse);DispatchClick(d.btn_Block);c.OnUpdate();
+            Verify(reports==1 && blocks==1 && friends.searches==0,"report and block still go directly to native buttons");
+            Verify(!Tap(1,84,42) && native==2 && (long)d.btn_Accuse.data==ids[1],"other row only changes menu target");
+            Frames(180);
+            Verify(Tap(1,75,56),"second click on rank, no double-click timer");
+            c.OnUpdate();
+            Verify(friends.searches==1 && friends.last==ids[1] && account.visits==0 && native==2,"lookup exact selected UID");
+            Tap(1,225,26);Frames();
+            Verify(friends.searches==1,"ignore repeat while waiting");
+            Verify(!Tap(2,233,26) && native==3,"another row can still be selected");
+            friends.known=new FriendData{playerId=ids[1]};
+            friends.complete(new Core.Net.RPCAsyncResult());c.OnUpdate();
+            Verify(account.visits==0 && profile.isShowing,"late lookup does not open another player");
+            d.btn_Block.visible=false;
+            Verify(!Tap(2,267,56) && native==4,"both native buttons must be visible");
+            d.btn_Block.data=profile.Ranks[1].data;
+            Verify(!Tap(2,235,55) && native==5,"ignore stale menu data");
+            Verify(Tap(2,245,31),"second click on hero");
+            c.OnUpdate();friends.complete(new Core.Net.RPCAsyncResult{errId=1});c.OnUpdate();
+            Verify(profile.isShowing && Caption(2)=="资料加载失败" && account.visits==0,"failed lookup leaves the card open");
+            Tap(2,250,53);c.OnUpdate();
+            friends.known=new FriendData{playerId=ids[2]};
+            friends.complete(new Core.Net.RPCAsyncResult());c.OnUpdate();
+            Verify(account.visits==1 && account.last==ids[2] && account.title==friends.known.Nick,"use native current profile");
+            Tap(2,20,54);c.OnUpdate();
+            Verify(account.visits==1,"no reentry while fetching profile");
+            Tap(2,257,85);c.OnUpdate();
+            Verify(UnityEngine.GUIUtility.value==ids[2].ToString() && account.visits==1,"UID remains copyable during native request");
+            account.complete();c.OnUpdate();
+            Verify(profile.isShowing && Caption(2)=="资料加载失败","failure keeps original window");
+            Tap(2,10,45);c.OnUpdate();
+            Verify(account.visits==2 && friends.searches==3,"cached player skips search");
+            Receive(ids[2]);
+            var child=Top() as UI.AccountInfoWindow;
+            Verify(child!=null && child!=profile && child.Career==shared && child.Career.playerId==ids[2] &&
+                profile.isShowing && !profile.contentPane.touchable && profile.Career.playerId==ids[0],
+                "native profile overlays the original player's history");
+            Verify(main.showFight.selectedIndex==1 && main.dataType.selectedIndex==1 &&
+                profile.Career.Records==records && profile.Career.recordDetail==original,"keep original pane and its model");
+            var childPane=child.contentPane;
+            var childRecord=shared.recordDetail=new object();
+            var childMain=((UI.UIAccountInfoWindow)childPane).com_Main;
+            var card=childMain.com_Fight;
+            childMain.dataType.selectedIndex=childMain.showFight.selectedIndex=1;
+            card.txt_ReplayId.text="7744123";
+            var target=card.com_FirstLabel=new UI.UIAccountInfo_Button_RankInfo();
+            card.AddChild(target);card.AddChild(card.btn_Accuse);card.AddChild(card.btn_Block);
+            target.txt_PlayerNick.text="第三位";
+            var player=new party.model.PlayerFightData{PlayerId=ids[3],Name="第三位"};
+            child.Ranks=new System.Collections.Generic.List<RecordRank>{new RecordRank{data=player}};
+            target.onClick.Set(()=>{
+                card.btn_Accuse.data=player.PlayerId;card.btn_Block.data=player;
+                card.btn_Accuse.visible=card.btn_Block.visible=true;
+            });
+            friends.known=new FriendData{playerId=ids[3]};c.OnUpdate();
+            DispatchClick(target);DispatchClick(target);c.OnUpdate();
+            Verify(account.visits==3 && account.last==ids[3],"visit another player from the child window");
+            Receive(ids[3]);
+            var grandchild=Top() as UI.AccountInfoWindow;
+            Verify(grandchild!=child && grandchild.Career.playerId==ids[3] && child.Career.playerId==ids[2] &&
+                profile.Career.playerId==ids[0],"three profiles keep distinct identities");
+            var childLabel=(UI.UICom_PlayerLabel)childMain.com_Label;
+            grandchild.QuitInfoWindow();
+            Verify(childLabel.background==null && originalLabel.background==null,"native close stops all account card videos");
+            c.OnUpdate();
+            Verify(childLabel.background=="新名片" && childLabel.renders==2 && originalLabel.background==null,
+                "resume only the newly exposed player's animated card");
+            Verify(Top()==child && child.Career==shared && shared.recordDetail==childRecord &&
+                shared.playerId==ids[2] && childPane.touchable && card.txt_ReplayId.text=="7744123",
+                "first back returns to the intermediate match");
+            child.QuitInfoWindow();c.OnUpdate();
+            Verify(originalLabel.background=="原名片" && originalLabel.renders==2,"restore original animated card on return");
+            Frames();
+            Verify(originalLabel.renders==2,"no repeated background restarts on idle frames");
+            Verify(Top()==profile && profile.Career==shared && shared.playerId==ids[0] &&
+                shared.GetNick(false)=="原来的玩家" && shared._LV==32 && shared._HeadIcon=="原头像" &&
+                shared._LabelData.Item1=="原名片" && shared.isShowFight && shared.Records==records &&
+                shared.recordDetail==original,"second back restores the original account and record data");
+            Verify(profile.isShowing && profile.contentPane.touchable && main.showFight.selectedIndex==1 &&
+                main.dataType.selectedIndex==1 && main.list_FightData.y==-170 && d.txt_ReplayId.text=="88220" &&
+                Actions()!=null && Caption(1)=="UID "+ids[1],"immediate return to original match at original scroll position");
+            Verify(childPane.isDisposed && child.displayObject.isDisposed && !profile.contentPane.isDisposed,
+                "release only the secondary pane");
+            Tap(0,55,48);Tap(0,240,41);c.OnUpdate();c.OnUpdate();
+            Verify(Top()!=profile && main.showFight.selectedIndex==1 && account.visits==3,
+                "view history owner's data above same card without another request");
+            Top().HideImmediately();c.OnUpdate();
+            Verify(Top()==profile && profile.contentPane.touchable && Caption(0)=="UID "+ids[0],"keep looking at other players");
+            UI.AccountInfoWindow.failNext=true;
+            Tap(0,55,42);Frames(3);
+            Verify(Top()==profile && profile.contentPane.touchable && profile.Career==shared,
+                "failed native window creation does not lock original history");
+            Tap(1,50,46);Tap(1,52,35);
+            main.list_FightData.touchable=false;c.OnUpdate();main.list_FightData.touchable=true;c.OnUpdate();
+            Verify(friends.searches==3 && account.visits==3,"history switch cancels pending navigation");
+            Tap(1,233,83);profile.Ranks[1].data.PlayerId++;c.OnUpdate();profile.Ranks[1].data.PlayerId--;c.OnUpdate();
+            Verify(UnityEngine.GUIUtility.writes==before+3,"ignore a stale UID tap");
+            UnityEngine.GUIUtility.broken=true;Tap(1,211,87);c.OnUpdate();UnityEngine.GUIUtility.broken=false;
+            Verify(Caption(1)=="复制失败" && profile.isShowing && Editor()==null,"clipboard failure stays on card");
+            int depth=GRoot.inst.stack.Count;
+            for(int i=0;i<12;++i){
+                int j=1+(i%3);
+                bool video=(i%2)==0;
+                string name=video?"原名片":"静态图";
+                shared._LabelData=(name,video);
+                UI.CommonUIManager.RendererLabel(UIType.Window,(int)UIWindowType.AccountInfo,originalLabel,name,video);
+                int priorRenders=originalLabel.renders;
+                d.btn_Accuse.visible=d.btn_Block.visible=false;
+                friends.known=new FriendData{playerId=ids[j]};
+                Tap(j,43,55);Tap(j,280,54);c.OnUpdate();
+                Receive(ids[j],i%3!=0);
+                var shown=Top() as UI.AccountInfoWindow;
+                Verify(shown!=profile && shown.Career.playerId==ids[j] && GRoot.inst.stack.Count==depth+1,
+                    "one player above the same record "+i);
+                shown.QuitInfoWindow();c.OnUpdate();
+                Verify(originalLabel.background==name && originalLabel.renders==priorRenders+(video?1:0),
+                    "restore animated backgrounds once, leave static ones intact "+i);
+                Verify(Top()==profile && GRoot.inst.stack.Count==depth && shared.recordDetail==original &&
+                    shared.playerId==ids[0] && main.list_FightData.y==-170 && Caption(j)=="UID "+ids[j] &&
+                    slots[j].numChildren==3,"close and immediately visit next player "+i);
+            }
+            shared._LabelData=("原名片",true);
+            UI.CommonUIManager.RendererLabel(UIType.Window,(int)UIWindowType.AccountInfo,originalLabel,"原名片",true);
+            Tap(3,30,28);c.OnUpdate();Receive(ids[3],false);
+            Verify(Top()!=profile,"view static player card over animated original");
+            c.Config.enabled=false;c.OnConfigChanged();
+            Verify(Top()==profile && originalLabel.background=="原名片" && profile.contentPane.touchable,
+                "disabling with a profile open leaves the original animated card visible");
+            c.Config.enabled=true;c.OnConfigChanged();Frames();
+            // Move away from the selected record during the final native fetch.
+            Tap(3,30,28);c.OnUpdate();main.list_FightData.touchable=false;
+            Receive(ids[3]);main.list_FightData.touchable=true;c.OnUpdate();
+            Verify(Top()==profile && shared.playerId==ids[0] && shared.recordDetail==original,
+                "late profile response cannot replace another selection");
+            UI.AccountInfoWindow.delayNext=true;
+            Tap(3,85,29);c.OnUpdate();Receive(ids[3]);Frames();
+            var delayed=UI.AccountInfoWindow.delayed;
+            Verify(delayed!=null && !delayed.isShowing && profile.isShowing && !profile.contentPane.touchable,
+                "original remains underneath throughout native blur capture");
+            c.OnSceneUnloaded(default);
+            Verify(profile.contentPane.touchable && shared.playerId==ids[0] && profile.Career==shared,
+                "unloading restores input and the original account");
+            delayed.Show();delayed.waiting.status.IsCompleted=true;
+            Verify(Top()==profile && delayed.displayObject.isDisposed && delayed.waiting.status.consumed,
+                "late native blur completion leaves no extra profile after unload");
+            c.OnSceneLoaded(default,default);Frames();
+            d.btn_Accuse.visible=d.btn_Block.visible=false;
+            UnityEngine.GUIUtility.writes=before;UnityEngine.GUIUtility.value=old;
+        }
+        static void RecordUidCases() {
+            var prior=profile.contentPane;
+            var ui=new UI.UIAccountInfoWindow();
+            profile.contentPane=ui;
+            var main=ui.com_Main;
+            var detail=main.com_Fight;
+            var replay=GameLogicManager.inst.replay;
+            int requests=replay.requests,clicks=0;
+            main.showFight.selectedIndex=1;
+            detail.txt_ReplayId.text="88220";
+            profile.Ranks=new System.Collections.Generic.List<RecordRank>();
+            var names=new[]{"同名","同名","玩家","一位取了特别长的昵称来测试缩放的玩家"};
+            var ids=new long[]{100001,3999999,8888888,12345678901234};
+            var slots=new UI.UIAccountInfo_Button_RankInfo[4];
+            for(int i=0;i<slots.Length;i++){
+                var slot=slots[i]=new UI.UIAccountInfo_Button_RankInfo();
+                slot.SetXY(16,90+111*i);detail.AddChild(slot);
+                slot.txt_PlayerNick.text=names[i];
+                slot.onClick.action=()=>clicks++;
+                profile.Ranks.Add(new RecordRank{data=new party.model.PlayerFightData{Name=names[i],PlayerId=ids[i]}});
+            }
+            detail.com_FirstLabel=slots[0];detail.com_SecondLabel=slots[1];
+            detail.com_ThirdLabel=slots[2];detail.com_ForthLabel=slots[3];
+            GTextField Uid(int i)=>Find(slots[i],"ReplayByCodeUid") as GTextField;
+            bool Restored(int i)=>Uid(i)==null && slots[i].txt_PlayerNick.y==57 && slots[i].txt_HeroNick.y==21;
+            c.OnUpdate();
+            for(int i=0;i<slots.Length;i++){
+                var slot=slots[i];var uid=Uid(i);
+                Verify(uid!=null && uid.visible && uid.text=="UID "+ids[i],"rank UID by slot "+i);
+                Verify(uid.parent.x+uid.x==204 && uid.width==130 && uid.parent.y+uid.y==73 && uid.parent.y+uid.y+uid.height<=101 &&
+                    uid.autoSize==AutoSizeType.Shrink && uid.singleLine,"fit even a long UID "+i);
+                Verify(slot.txt_HeroNick.y==13 && slot.txt_PlayerNick.y==40 && slot.txt_PlayerNick.text==names[i] &&
+                    slot.txt_PlayerNick.textFormat.size==26 && slot.txt_PlayerNick.autoSize==AutoSizeType.Shrink,"preserve nickname "+i);
+                var hit=Hit(slot,240,55);
+                Verify(!uid.touchable && hit==slot,"nickname retains native row click "+i);
+                DispatchClick(hit);
+            }
+            var first=Uid(0);
+            Frames();
+            Verify(clicks==4 && Uid(0)==first && slots[0].numChildren==3,"native click, no duplicate UID");
+            PlayerClickCases(main,slots,ids);
+            first=Uid(0);
+            main.list_FightData.touchable=false;c.OnUpdate();
+            Verify(!first.parent.visible && !Uid(3).parent.visible,"hold old IDs back during a switch");
+            detail.txt_ReplayId.text="88221";
+            profile.Ranks[0].data.PlayerId=1234567;
+            main.list_FightData.touchable=true;c.OnUpdate();
+            Verify(Uid(0)==first && first.visible && first.text=="UID 1234567","refresh even on identical names");
+            detail.txt_ReplayId.text="";
+            profile.Ranks[1].data.PlayerId=100000;
+            slots[2].txt_PlayerNick.text="匿名";
+            profile.Ranks.RemoveAt(3);c.OnUpdate();
+            Verify(Actions()==null && Uid(0)==first && first.visible,"UID independent of replay code");
+            Verify(Restored(1) && Restored(2) && Restored(3),"skip robot, masked name and missing row");
+            Core.GameSettings.IncoverMode=true;c.OnUpdate();
+            Verify(Restored(0) && first.isDisposed,"anonymous mode clears even a matching name");
+            Core.GameSettings.IncoverMode=false;c.OnUpdate();
+            Verify(Uid(0)!=null,"restore visible player UID");
+            c.Config.showUid=false;c.OnConfigChanged();
+            Verify(Restored(0) && slots[0].displayObject.onClick.capture==null,"UID setting restores labels and native events immediately");
+            c.Config.showUid=true;c.OnConfigChanged();Frames();
+            Verify(Uid(0)!=null && Uid(1)==null,"UID hot reload");
+            main.showFight.selectedIndex=0;c.OnUpdate();
+            Verify(Restored(0) && replay.requests==requests,"close restores rows without replay requests");
+            profile.Ranks=null;profile.contentPane=prior;Frames();
         }
         static void ProfileTimingCases() {
             var ui=(UI.UIAccountInfoWindow)profile.contentPane;
@@ -1472,6 +1885,7 @@ namespace ReplayByCodeMod.Tests {
             Verify(r.shows==3 && Editor()==leaving && GTextInput.last.editable,"do not enter playback behind another window");
             other.HideImmediately();Frames();
             ClickCancel();Frames();
+            RecordUidCases();
             ProfileTimingCases();
             HistorySwitchCases();
             RecordCases();

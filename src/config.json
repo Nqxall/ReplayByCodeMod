@@ -4,6 +4,7 @@
   "PageSize": 4,
   "ShowReplayHands": true,
   "ReplayHandRows": 2,
+  "ShowRecordUid": true,
   "_comments": {
     "Enabled": {
       "zh-Hans": "启用回放功能增强。关闭后立即移除模组界面并停用快捷键。"
@@ -19,6 +20,9 @@
     },
     "ReplayHandRows": {
       "zh-Hans": "回放手牌排布。2 为双排，1 为单排，0 为停用手牌和开关。"
+    },
+    "ShowRecordUid": {
+      "zh-Hans": "点战绩中的 UID 复制数字。举报和拉黑出现后，再点同一行的其他位置查看资料。匿名模式下停用。"
     }
   }
 }
