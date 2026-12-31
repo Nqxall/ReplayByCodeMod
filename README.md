@@ -8,12 +8,12 @@
 
 ## 安装与更新
 
-本包为 **v0.2.1**，面向 .NET Standard 2.0，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) SDK 4.6.1 构建。
+本包为 **v0.2.2**，面向 .NET Standard 2.0，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) SDK 4.6.1 构建。
 
 **Windows 安装步骤**
 
 1. 完全退出游戏，确认已安装 CesiumLoader。
-2. 使用 `ReplayByCodeMod-0.2.1.zip` 安装包。可在[项目发布页](https://github.com/Nqxall/ReplayByCodeMod/releases)查看已发布版本。带 `-source` 的压缩包供开发者使用。
+2. 使用 `ReplayByCodeMod-0.2.2.zip` 安装包。可在[项目发布页](https://github.com/Nqxall/ReplayByCodeMod/releases)查看已发布版本。带 `-source` 的压缩包供开发者使用。
 3. 解压后把整个 `ReplayByCodeMod` 文件夹放进游戏目录下的 `AstralParty_ModLoader\mods\`。升级时保留已有的 `data` 目录和自定义 `config.json`，覆盖其他同名文件。
 4. 重启游戏。在大厅按 **R**，或点击个人信息页顶部的 **回放功能增强  R**。
 
@@ -31,7 +31,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.dll
 AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 ```
 
-在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.2.1 已就绪`，可以确认加载的版本。
+在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.2.2 已就绪`，可以确认加载的版本。
 
 </details>
 
@@ -57,6 +57,14 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 - 已确认的下载和备份可在同一场景继续完成。切换场景、停用或卸载模组会清理待处理请求，建议等到备份完成再离开大厅。
 - 如果正在组队、匹配、房间或对局中，请先回到大厅。
 
+## 查看地图和难度
+
+在个人资料的 **对局** 和 **回放** 列表里，合作挑战会显示地图和难度，例如 **异变图书馆 · 普通**。选中后，同一行文字会居中显示在对局码和第一位玩家之间。PVP 沿用游戏原来的显示。
+
+打开个人信息时，模组就会预读最近 8 条战绩里的合作挑战。切到 **对局** 时会沿用查好的结果和正在进行的查询，往下滚动时再补充新看到的对局。只能预读自己的战绩和其他玩家公开的战绩。
+
+模组先查本机缓存、回放和独立备份。缺少信息时，会按对局码向当前区服的官方回放服务请求开头 32 KB，同时最多查询两场。查到后会缓存在本机，重启游戏也能用。回放过期、网络不可用或片段缺少开局信息时，保留原来的模式名。
+
 ## 在战绩里查看玩家
 
 - 点昵称下方的 **UID** 或旁边的复制图标，只复制数字。
@@ -76,6 +84,8 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 | `ShowReplayHands` | `true` | 记录回放界面中手牌开关的选择，设为 `false` 隐藏手牌并保留开关 |
 | `ReplayHandRows` | `2` | 默认双排，设为 `1` 改为单排，设为 `0` 同时停用手牌和开关 |
 | `ShowRecordUid` | `true` | 设为 `false` 可隐藏战绩 UID，关闭复制和资料跳转，恢复原来的两行排版 |
+| `ShowRecordMap` | `true` | 关闭后恢复原模式名，隐藏详情中的地图，并停止记录新结算 |
+| `OnlineRecordMap` | `true` | 允许打开个人信息和浏览对局时从官方回放服务补全地图。关闭后只读本地回放、备份和已有地图缓存 |
 
 ## 收藏与备份
 
@@ -135,6 +145,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\data\Replays\对局码.replay
 原生文件按 `对局码\对局码` 存放，独立备份命名为 `对局码.replay`。如果之前把原生回放移到了别处，可将与号码文件夹同名的数字文件**复制**到备份目录，给副本加上 `.replay` 后缀，再重新打开本地列表。请保留原件，避免覆盖同名文件。
 
 - 使用同一模组目录的多个游戏账号会共用这份列表。
+- 地图缓存位于模组目录的 `data/record-maps.tsv`，最多保留最近 512 场本机结算或成功查询的 PVE 记录，包括查看其他玩家战绩时查到的对局。只存对局码和地图、模式、难度编号，名称使用游戏当前语言。缓存不保存玩家资料和回放片段。退出游戏后可删除该文件清空缓存。
 - 模组不上传收藏、备注或本地回放。需要下载时调用游戏原生功能。模组仅在点 **粘贴** 时读取系统剪贴板，点 **复制对局码** 或战绩 **UID** 时写入。不会记录剪贴板原文。
 - 显示、复制 UID 只使用当前战绩。主动查看资料时，模组优先使用游戏已有的名片，缺少时通过游戏自带的玩家搜索获取名片，再由游戏打开资料页。公开范围由游戏决定，模组不另存玩家资料。
 - 原始回放可能包含玩家标识。提交问题时建议提供游戏版本、模组版本和复现步骤。请先遮住对局码、UID、昵称及本机路径，再分享截图或相关日志片段。
@@ -147,6 +158,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\data\Replays\对局码.replay
 | `ReadGameState` | 读取当前页面、选中的对局码、战绩玩家和游戏状态 |
 | `Input`、`UI` | 处理快捷键和面板交互 |
 | `FileSystem` | 只读访问游戏原生 `Temp/Replay` 和旧版独立备份。模组自己的新文件只写入模组目录 |
+| `Network` | 仅为补全 PVE 地图和难度，向游戏官方的 `sereplaycn.feimogames.com` 或 `sereplayjp.feimogames.com` 请求回放开头。可关闭 `OnlineRecordMap` |
 
 模组通过游戏原生接口请求回放和展示结算，不申请投骰、移动或出牌等对局操作权限。选择「保存并下载」时由游戏管理原生缓存。
 

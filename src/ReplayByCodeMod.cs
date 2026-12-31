@@ -14,10 +14,10 @@ using UnityEngine.SceneManagement;
 using Account = UI.AccountInfoWindow;
 using LoadResult = System.ValueTuple<byte[], GameLogic.ReplayLogic.ReplayLoadStatus>;
 
-[assembly: ModManifest("回放功能增强", "0.2.1", "Nyxal",
-    "用对局码或战绩打开回放，查看各角色的手牌。在战绩中复制 UID、查看玩家资料。支持备注收藏、独立备份和跨版本试播。",
+[assembly: ModManifest("回放功能增强", "0.2.2", "Nyxal",
+    "用对局码或战绩打开回放，查看手牌和合作挑战的地图与难度。支持复制 UID、查看玩家资料、备注收藏、独立备份和跨版本试播。",
     Permissions = ModPermission.ReadGameState |
-                  ModPermission.Input | ModPermission.UI | ModPermission.FileSystem,
+                  ModPermission.Input | ModPermission.UI | ModPermission.FileSystem | ModPermission.Network,
     Platforms = ModPlatform.Windows | ModPlatform.Android, SdkVersion = "4.6.1")]
 
 namespace ReplayByCodeMod
@@ -39,13 +39,15 @@ namespace ReplayByCodeMod
             cfg.SetDefault("ShowReplayHands", true, ConfigDoc.Of("在回放中显示所有角色的手牌。点击角色列表下方的手牌开关会记住选择。"));
             cfg.SetDefault("ReplayHandRows", 2, ConfigDoc.Of("回放手牌排布。2 为双排，1 为单排，0 为停用手牌和开关。"));
             cfg.SetDefault("ShowRecordUid", true, ConfigDoc.Of("点战绩中的 UID 复制数字。举报和拉黑出现后，再点同一行的其他位置查看资料。匿名模式下停用。"));
+            cfg.SetDefault("ShowRecordMap", true, ConfigDoc.Of("在对局、回放列表和详情显示合作挑战的地图与难度。仅在本地缓存最近 512 场 PVE 的对局码与地图信息。"));
+            cfg.SetDefault("OnlineRecordMap", true, ConfigDoc.Of("打开个人信息时预读最近 8 条战绩中的合作挑战，滚动时补充可见记录。本地缺少数据时向游戏官方回放服请求开局片段。关闭后只读本地。"));
         }
     }
 
     public sealed partial class ReplayController : ModBase
     {
         public override string Name { get { return "回放功能增强"; } }
-        public override string Version { get { return "0.2.1"; } }
+        public override string Version { get { return "0.2.2"; } }
         public override string Author { get { return "Nyxal"; } }
         public override string Description { get { return "用对局码或战绩打开回放，查看各角色的手牌。在战绩中复制 UID、查看玩家资料。支持备注收藏、独立备份和跨版本试播。"; } }
 
@@ -109,6 +111,7 @@ namespace ReplayByCodeMod
                 if (!enabled) ClearScene(keepProfile: true);
                 showRecordUid = cfg.GetBool("ShowRecordUid", true);
                 if (!showRecordUid) ClearRecordUids();
+                ConfigureRecordMaps(enabled && cfg.GetBool("ShowRecordMap", true), cfg.GetBool("OnlineRecordMap", true));
                 bool show = cfg.GetBool("ShowReplayHands", true);
                 int rows = Math.Max(0, Math.Min(2, cfg.GetInt("ReplayHandRows", 2)));
                 if (rows != handRows || show != showReplayHands)
@@ -142,6 +145,7 @@ namespace ReplayByCodeMod
         public override void OnUpdate()
         {
             if (disposed || !enabled) return;
+            if (showRecordMap) UpdateMapSummary();
             if (handRows > 0) UpdateReplayHands();
             try
             {
@@ -358,6 +362,7 @@ namespace ReplayByCodeMod
                 recorded = finish.Version;
                 string error = Rules.CheckHeader(requested, finish.ReplayId, recorded, app, res);
                 if (error != null) return error;
+                RememberSnapshot(requested, settlement.Item2);
                 current = app + "-" + res;
                 // If another copy is available, catch truncated archives before
                 // handing off to the native session, even on the same version.
@@ -464,9 +469,11 @@ namespace ReplayByCodeMod
                 return "下载失败。已保留号码和备注，可在编辑中重试。";
             try
             {
-                var finish = ReplayLoader.TryParseReplaySettlementOnly(result.Item1).Item1;
+                var settlement = ReplayLoader.TryParseReplaySettlementOnly(result.Item1);
+                var finish = settlement.Item1;
                 if (finish == null || finish.ReplayId != code)
                     return "无法核对回放 ID，未生成备份。号码和备注已保留。";
+                RememberSnapshot(code, settlement.Item2);
                 bool created = LocalReplays.WriteNew(code, result.Item1);
                 error = false;
                 return created ? "号码和备注已保存，回放文件已独立备份。" : "本地已存在备份，未覆盖。";
@@ -800,6 +807,7 @@ namespace ReplayByCodeMod
             GComponent content = ProfileContent(account);
             if (!openRequested || detailClick)
             {
+                if (showRecordMap) SyncRecordMaps(account, content as UI.UIAccountInfoWindow);
                 try { SyncActions(account, content); }
                 catch (Exception e)
                 {
@@ -1044,9 +1052,11 @@ namespace ReplayByCodeMod
 
         private void ClearScene(bool keepProfile = false)
         {
+            CancelOpeningRequests();
             CloseProfileVisits(keepProfile);
             ClearReplayHands();
             ClearRecordUids();
+            ClearMapLabels();
             try
             {
                 if (phase == Phase.Loading) Discard<LoadResult>(load);
@@ -1067,6 +1077,7 @@ namespace ReplayByCodeMod
         public override void OnUnload()
         {
             disposed = true;
+            ConfigureRecordMaps(false);
             ClearScene(keepProfile: true);
         }
     }

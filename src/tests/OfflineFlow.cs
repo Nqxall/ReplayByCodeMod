@@ -82,12 +82,12 @@ namespace CesiumLoader.SDK.Configuration {
     public class ModConfigDefaultsAttribute:System.Attribute {}
     public class ConfigDoc { public static ConfigDoc Of(string text)=>new ConfigDoc(); }
     public class ModConfig {
-        public bool enabled=true,showHands=true,showUid=true,saveOk=true;
+        public bool enabled=true,showHands=true,showUid=true,showMap=true,onlineMap=false,saveOk=true;
         public int writes;
         public string key="R";
         public int size=4,handRows=2;
         public bool SetDefault<T>(string key,T value,ConfigDoc doc)=>true;
-        public bool GetBool(string name,bool fallback)=>name=="ShowReplayHands" ? showHands : name=="ShowRecordUid" ? showUid : enabled;
+        public bool GetBool(string name,bool fallback)=>name=="ShowReplayHands" ? showHands : name=="ShowRecordUid" ? showUid : name=="ShowRecordMap" ? showMap : name=="OnlineRecordMap" ? onlineMap : enabled;
         public void Set<T>(string name,T value){
             if(name!="ShowReplayHands")throw new System.Exception("Unexpected config write");
             showHands=(bool)(object)value;
@@ -115,7 +115,7 @@ namespace CesiumLoader.SDK.Manifests {
         public ModPermission Permissions; public ModPlatform Platforms; public string SdkVersion;
         public ModManifestAttribute(string a,string b,string c,string d){}
     }
-    public enum ModPermission { ReadGameState=1, GameActions=2, Input=64, UI=128, FileSystem=256 }
+    public enum ModPermission { ReadGameState=1, GameActions=2, Input=64, UI=128, FileSystem=256, Network=512 }
     public enum ModPlatform { Windows=1,Android=2 }
 }
 namespace CesiumLoader.SDK.Mods {
@@ -247,6 +247,7 @@ namespace FairyGUI {
         }
     }
     public class GComponent : GObject {
+        public bool IsChildInView(GObject child)=>child.y+child.height>0 && child.y<height;
         public bool opaque;
         bool canTouch=true,oldVersion;
         public bool touchable {get=>canTouch;set{canTouch=value;displayObject.touchable=value;}}
@@ -494,9 +495,62 @@ namespace Core.Net {
     }
 }
 namespace party.model {
+    public class Room {
+        public static class Types { public enum State { Waiting,Running } }
+        public Types.State State;
+        public long Id; public int MapId,MapType,Difficulty;
+    }
     public class PlayerFightData { public string Name;public long PlayerId; }
 }
+public enum MapModeType { Standard=1, Pve=4, CampaignPve=6, PracticePve=9, Pvenovice=10, MutatorPve=12 }
+namespace UnityEngine.Networking {
+    public class DownloadHandler { public byte[] data; }
+    public class UnityWebRequest {
+        public static readonly System.Collections.Generic.List<UnityWebRequest> sent=new System.Collections.Generic.List<UnityWebRequest>();
+        public int redirectLimit=-1,timeout;
+        public string url,range;
+        public long responseCode;
+        public bool isDone,aborted,disposed;
+        public DownloadHandler downloadHandler=new DownloadHandler();
+        public ulong downloadedBytes=>(ulong)(downloadHandler.data?.Length??0);
+        public static UnityWebRequest Get(string url)=>new UnityWebRequest {url=url};
+        public void SetRequestHeader(string name,string value) { if(name=="Range")range=value; }
+        public object SendWebRequest(){sent.Add(this);return this;}
+        public void Finish(byte[] bytes,int status=206){downloadHandler.data=bytes;responseCode=status;isDone=true;}
+        public void Abort(){aborted=true;}
+        public void Dispose(){disposed=true;}
+    }
+}
+namespace Core.Net {
+    public static class ByteBuf {
+        public static T ReadObject<T>(byte[] bytes) where T:class {
+            if(bytes.Length!=4)throw new System.FormatException();
+            return new party.protocol.RunningGameS2C {Room=new party.model.Room {
+                State=bytes[2]==0x40?party.model.Room.Types.State.Running:party.model.Room.Types.State.Waiting,
+                MapType=bytes[0], Difficulty=bytes[1], MapId=82016+bytes[3]
+            }} as T;
+        }
+    }
+}
+namespace party.protocol {
+    public class RunningGameS2C { public party.model.Room Room; }
+    public class ReplaySnapshotS2C { public party.model.Room Room; }
+    public class GameFinishS2C { public string ReplayId; public long RoomId; public int MapType; }
+}
 namespace GameLogic {
+    public enum BattleShortRecordType { Battle, Replay }
+    public class BattleShortRecord {
+        public BattleShortRecordType Type;
+        public string ReplayId;
+        public int MapType;
+        private party.protocol.ReplaySnapshotS2C _lastSnapshot;
+        public BattleShortRecord(string id,int mode,int map=0,int difficulty=0) {
+            ReplayId=id; MapType=mode; Type=map>0 ? BattleShortRecordType.Replay : BattleShortRecordType.Battle;
+            if(map>0)_lastSnapshot=new party.protocol.ReplaySnapshotS2C {
+                Room=new party.model.Room {MapId=map, MapType=mode, Difficulty=difficulty}
+            };
+        }
+    }
     public class RecordRank { public party.model.PlayerFightData data; }
     public class PlayerCareer {
         public long playerId;
@@ -504,7 +558,8 @@ namespace GameLogic {
         public string _HeadIcon;
         public (string,bool) _LabelData;
         public bool isShowData,isShowFight;
-        public object acheveIds,Records,statistics,recordDetail;
+        public object acheveIds,statistics,recordDetail;
+        public System.Collections.Generic.List<BattleShortRecord> Records;
         private string nick;
         public string GetNick(bool showRemark)=>nick;
         public void UpdateBaseInfo(string name,int level,string icon,(string,bool) label){
@@ -531,6 +586,8 @@ namespace GameLogic {
         }
     }
     public class AccountLogic {
+        public long selfId;
+        public bool IsSelf(long id)=>id>0 && id==selfId;
         public int visits;
         public long last;
         public string title;
@@ -541,15 +598,17 @@ namespace GameLogic {
     }
 }
 namespace GameLogic.Replay {
-    public class Finish { public string ReplayId="123", Version="3.3.0-2.0.0"; }
+    public class Finish { public string ReplayId="123", Version="3.3.0-2.0.0"; public int MapType; public long RoomId; }
     public static class ReplayLoader {
         public static Finish finish=new Finish();
         public static bool broken,missing;
         public static byte[] original;
         public static byte[] LoadFromLocalFile(string path)=>original=System.IO.File.ReadAllBytes(path);
-        public static System.ValueTuple<Finish,object> TryParseReplaySettlementOnly(byte[] data){
+        public static System.ValueTuple<Finish,party.protocol.ReplaySnapshotS2C> TryParseReplaySettlementOnly(byte[] data){
             if(data[0]==51)throw new System.FormatException();
-            return (data[0]==52 ? new Finish {ReplayId="999999"} : finish,missing || data[0]==53 ? null : new object());
+            if(data[0]==77)return (new Finish { ReplayId="66005",MapType=4 },
+                new party.protocol.ReplaySnapshotS2C { Room=new party.model.Room{MapType=4,MapId=82016,Difficulty=0} });
+            return (data[0]==52 ? new Finish {ReplayId="999999"} : finish,missing || data[0]==53 ? null : new party.protocol.ReplaySnapshotS2C());
         }
         public class PackageData {
             public long RoomId=19;
@@ -566,7 +625,7 @@ namespace GameLogic.Replay {
 }
 namespace GameLogic {
     using Cysharp.Threading.Tasks;
-    public class Room { public bool IsInRoom; }
+    public class Room { public bool IsInRoom; public RoomInfo curRoomInfo; }
     public class SessionData {
         public bool IsReplay,IsPlaying,IsPaused;
         public GameLogic.Replay.ReplayLoader.PackageData CurrentPackage;
@@ -588,6 +647,7 @@ namespace GameLogic {
         public BattleLogic battle;
     }
     public class ReplayLogic {
+        public string _cdnBaseUrl="https://sereplaycn.feimogames.com/prod/";
         public enum ReplayLoadStatus { Success,DownloadFailed,ReadFailed,SaveLimitReached }
         public bool cached,save;
         public int requests,shows;
@@ -621,14 +681,35 @@ public class CardInfoConfigure {
     public CardView GetBattlePlayerCardView(long id)=>new CardView{Key=GetImage(),IsVideo=Id==7};
 }
 namespace CesiumLoader.SDK.Gameplay {
+    public static class GameEvents {
+        public static void StartAutoHook(){}
+        public static event System.Action<party.protocol.GameFinishS2C,int> GameFinishReceived;
+        public static void Finish(party.protocol.GameFinishS2C packet,int error=0)=>GameFinishReceived?.Invoke(packet,error);
+        public static int Subscribers=>GameFinishReceived?.GetInvocationList().Length??0;
+    }
     public static class Names { public static string Card(int id,bool withId)=>"牌"+id; }
 }
 namespace UI {
+    public class UIAccount_Button_FightData:FairyGUI.GComponent {
+        public GameLogic.BattleShortRecord Record;
+        public FairyGUI.GTextField txt_MapMode=new FairyGUI.GTextField();
+        public UIAccount_Button_FightData(){AddChild(txt_MapMode);}
+    }
+    public enum UIStringType { Map,GameMode,ChoosingTimeLimit }
+    public class TestMapConfig { public int MapName,MapModeGroup,NameID,DescriptionID; }
     public class TextureLoader:FairyGUI.GLoader {
         public static int loads;
         public TextureLoader(){displayObject=new FairyGUI.Container();++loads;}
     }
     public static class UIHelper {
+        public static TestMapConfig GetMapDataConfigure(int map)=>map==99999 ? null : new TestMapConfig { MapName=map };
+        public static TestMapConfig GetGameModeInfoConfigure(int mode)=>new TestMapConfig{MapModeGroup=mode==4 ? 1 : 0,NameID=mode};
+        public static TestMapConfig GetChoosingTimeLimitDifficultyConfigure(int diff)=>diff>4 ? null : new TestMapConfig{DescriptionID=diff+100};
+        public static string GetLocal(int id,UIStringType category){
+            if(category==UIStringType.GameMode)return id==1?"标准模式":"其他模式";
+            if(category==UIStringType.ChoosingTimeLimit)return id==100?"普通":id==104?"极限":"疯狂";
+            return id==82016?"异变图书馆":id==82017?"森秋幻境":"对战地图";
+        }
         public static CardInfoConfigure GetCardConfigure(int id)=>id==999999 ? null :
             new CardInfoConfigure {Id=id,CardType=id==1 ? CardType.Attack : id==2 ? CardType.Defend : CardType.Effect};
     }
@@ -684,6 +765,7 @@ namespace GameLogic {
     public class HandCardData { public int CardId,BattleCost,PurifyNum;public bool IsTemp; }
     public class RoomInfo {
         public long Id=19;
+        public int MapId,MapType,Difficulty;
         public int lookups;
         public RoomPlayer[] players=new RoomPlayer[4];
         public RoomPlayer GetPlayerById(long id){
@@ -806,7 +888,7 @@ namespace ReplayByCodeMod.Tests {
             var friends=game.friend;
             var account=game.account;
             var shared=profile.Career;
-            var records=shared.Records=new object();
+            var records=shared.Records=new System.Collections.Generic.List<GameLogic.BattleShortRecord>();
             var original=shared.recordDetail=new object();
             shared.playerId=ids[0];shared.isShowFight=true;
             shared.UpdateBaseInfo("原来的玩家",32,"原头像",("原名片",true));
@@ -817,7 +899,7 @@ namespace ReplayByCodeMod.Tests {
             void Receive(long id,bool animated=true){
                 // The server fills the reused player object, then the game
                 // supplies the base info and rebinds its cached root window.
-                shared.playerId=id;shared.Records=new object();shared.isShowFight=false;
+                shared.playerId=id;shared.Records=new System.Collections.Generic.List<GameLogic.BattleShortRecord>();shared.isShowFight=false;
                 account.complete();
                 shared.UpdateBaseInfo("目标"+id,45,"新头像",("新名片",animated));
                 profile.TryShowAsync(shared).GetAwaiter().GetResult();
@@ -1885,6 +1967,7 @@ namespace ReplayByCodeMod.Tests {
             Verify(r.shows==3 && Editor()==leaving && GTextInput.last.editable,"do not enter playback behind another window");
             other.HideImmediately();Frames();
             ClickCancel();Frames();
+            RecordMapCases();
             RecordUidCases();
             ProfileTimingCases();
             HistorySwitchCases();
@@ -1899,6 +1982,7 @@ namespace ReplayByCodeMod.Tests {
             LifecycleAndMigrationCases();
             GuiR();
             c.OnUnload();Verify(leaving.isDisposed && Top()==profile && ModChildren()==0 && profile.children.Count==1 && Stage.inst.onKeyDown.handler==null,"cleanup");
+            Verify(CesiumLoader.SDK.Gameplay.GameEvents.Subscribers==0,"remove map listener on unload");
             return checks;
         }
     }

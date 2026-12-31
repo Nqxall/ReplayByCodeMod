@@ -5,6 +5,8 @@
   "ShowReplayHands": true,
   "ReplayHandRows": 2,
   "ShowRecordUid": true,
+  "ShowRecordMap": true,
+  "OnlineRecordMap": true,
   "_comments": {
     "Enabled": {
       "zh-Hans": "启用回放功能增强。关闭后立即移除模组界面并停用快捷键。"
@@ -23,6 +25,12 @@
     },
     "ShowRecordUid": {
       "zh-Hans": "点战绩中的 UID 复制数字。举报和拉黑出现后，再点同一行的其他位置查看资料。匿名模式下停用。"
+    },
+    "ShowRecordMap": {
+      "zh-Hans": "在对局、回放列表和详情显示合作挑战的地图与难度。仅在本地缓存最近 512 场 PVE 的对局码与地图信息。"
+    },
+    "OnlineRecordMap": {
+      "zh-Hans": "打开个人信息时预读最近 8 条战绩中的合作挑战，滚动时补充可见记录。本地缺少数据时向游戏官方回放服请求开局片段。关闭后只读本地。"
     }
   }
 }

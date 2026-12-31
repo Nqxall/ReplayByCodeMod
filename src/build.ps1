@@ -30,7 +30,7 @@ try {
     }
 } finally { $zip.Dispose() }
 foreach ($name in $project.ItemGroup.Reference.Include) {
-    if ($name -notin 'CesiumLoader.SDK','UnityEngine.IMGUIModule') { $refs += Join-Path $proto "$name.dll" }
+    if ($name -notin 'CesiumLoader.SDK','UnityEngine.IMGUIModule','UnityEngine.UnityWebRequestModule') { $refs += Join-Path $proto "$name.dll" }
 }
 $metadata = [Microsoft.CodeAnalysis.MetadataReference[]] @(
     foreach ($path in $refs) { [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Get-Item -LiteralPath $path).FullName) }
@@ -70,6 +70,35 @@ namespace UnityEngine {
     $guiTrees = [Microsoft.CodeAnalysis.SyntaxTree[]]@([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($guiSource))
     $gui = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('UnityEngine.IMGUIModule', $guiTrees, $metadata, $options)
     $metadata += $gui.ToMetadataReference()
+}
+# Some distributions also omit Unity's web request module. As with IMGUI,
+# provide only compiler signatures and resolve the real module in the game.
+$netPath = Join-Path $proto 'UnityEngine.UnityWebRequestModule.dll'
+if (Test-Path -LiteralPath $netPath) {
+    $metadata += [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($netPath)
+} else {
+    $netSource = @'
+namespace UnityEngine.Networking {
+    public class UnityWebRequestAsyncOperation {}
+    public class DownloadHandler { public byte[] data { get; } }
+    public class UnityWebRequest : System.IDisposable {
+        public static UnityWebRequest Get(string url) => null;
+        public int timeout { set {} }
+        public int redirectLimit { set {} }
+        public void SetRequestHeader(string name, string value) {}
+        public UnityWebRequestAsyncOperation SendWebRequest() => null;
+        public bool isDone { get; }
+        public long responseCode { get; }
+        public ulong downloadedBytes { get; }
+        public DownloadHandler downloadHandler { get; }
+        public void Abort() {}
+        public void Dispose() {}
+    }
+}
+'@
+    $netTrees = [Microsoft.CodeAnalysis.SyntaxTree[]]@([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($netSource))
+    $net = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('UnityEngine.UnityWebRequestModule', $netTrees, [Microsoft.CodeAnalysis.MetadataReference[]]$metadata, $options)
+    $metadata += $net.ToMetadataReference()
 }
 $compile = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('ReplayByCodeMod', $trees, [Microsoft.CodeAnalysis.MetadataReference[]]$metadata, $options)
 $analyzer = "$PSScriptRoot\..\refs\CesiumLoader.Analyzers.dll"

@@ -35,13 +35,18 @@ $references = $mod.GetReferencedAssemblies()
 $contract = $references | Where-Object Name -ceq 'netstandard'
 Confirm-ReplayTest ($contract.Version -eq [version]'2.0.0.0') 'reference assembly contract'
 Confirm-ReplayTest (!($references | Where-Object Name -Match '^(mscorlib|System(\..*)?)$')) 'no desktop BCL references'
-Confirm-ReplayTest ($manifest.permissions -eq 449 -and !$manifest.PSObject.Properties['enabled']) 'limited permissions and standard sidecar'
+Confirm-ReplayTest ($manifest.permissions -eq 961 -and !$manifest.PSObject.Properties['enabled']) 'limited permissions and standard sidecar'
 Confirm-ReplayTest ($type.GetMethod('OnSceneLoaded').DeclaringType -eq $type -and $type.GetMethod('OnSceneUnloaded').DeclaringType -eq $type) 'scene callbacks'
 Confirm-ReplayTest ($type.GetMethod('OnConfigChanged').DeclaringType -eq $type) 'live config callback'
 $settings = Get-Content -LiteralPath (Join-Path $ModDir 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 Confirm-ReplayTest ($settings.Enabled -eq $true -and $settings.OpenPanelKey -ceq 'R' -and $settings.PageSize -eq 4) 'default settings'
 Confirm-ReplayTest ($settings.ShowReplayHands -eq $true -and $settings.ReplayHandRows -eq 2) 'visible double row replay hands by default'
 Confirm-ReplayTest ($settings.ShowRecordUid -eq $true) 'match UID display enabled by default'
+Confirm-ReplayTest ($settings.ShowRecordMap -eq $true) 'map summary enabled by default'
+Confirm-ReplayTest ($settings.OnlineRecordMap -eq $true) 'official replay opening fallback enabled by default'
+$mapSource = $type.GetNestedType('MapSource',[Reflection.BindingFlags]'NonPublic')
+$snapshot = $mapSource.GetField('Snapshot',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
+Confirm-ReplayTest ($snapshot -and $snapshot.DeclaringType.FullName -ceq 'GameLogic.BattleShortRecord' -and $snapshot.FieldType.FullName -ceq 'party.protocol.ReplaySnapshotS2C') 'native replay snapshot available'
 $rankSource=$type.GetNestedType('RankSource',[Reflection.BindingFlags]'NonPublic')
 $rankRows=$rankSource.GetField('Rows',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
 Confirm-ReplayTest ($rankRows -and $rankRows.DeclaringType.FullName -ceq 'UI.AccountInfoWindow' -and
@@ -50,7 +55,12 @@ Confirm-ReplayTest ($rankRows -and $rankRows.DeclaringType.FullName -ceq 'UI.Acc
 $career=$rankSource.GetField('Career',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
 Confirm-ReplayTest ($career -and $career.DeclaringType.FullName -ceq 'UI.AccountInfoWindow' -and
     $career.FieldType -eq $asm.GetType('GameLogic.PlayerCareer',$true)) 'native player profile refresh'
-foreach ($key in 'Enabled','OpenPanelKey','PageSize','ShowReplayHands','ReplayHandRows','ShowRecordUid') {
+$records=$career.FieldType.GetField('Records')
+Confirm-ReplayTest ($records -and $records.FieldType.GetGenericTypeDefinition() -eq [System.Collections.Generic.List`1] -and
+    $records.FieldType.GetGenericArguments()[0] -eq $asm.GetType('GameLogic.BattleShortRecord',$true)) 'profile carries native battle history'
+$self=$asm.GetType('GameLogic.AccountLogic',$true).GetMethod('IsSelf',[type[]]@([long]))
+Confirm-ReplayTest ($self -and $self.ReturnType -eq [bool]) 'same profile visibility check as the game'
+foreach ($key in 'Enabled','OpenPanelKey','PageSize','ShowReplayHands','ReplayHandRows','ShowRecordUid','ShowRecordMap','OnlineRecordMap') {
     Confirm-ReplayTest (![string]::IsNullOrWhiteSpace($settings._comments.$key.'zh-Hans')) "config doc $key"
 }
 Confirm-ReplayTest (Test-Path -LiteralPath (Join-Path $ModDir 'README.md') -PathType Leaf) 'included instructions'
@@ -92,9 +102,24 @@ Confirm-ReplayTest (!$exact.Invoke($null, @('3.2.0-2.0.0','3.3.0','2.0.0'))) 'ap
 Confirm-ReplayTest ($null -ne $reject.Invoke($null, @('123','123','','3.3.0','2.0.0'))) 'no version'
 Write-Output "DLL, manifest and validation checks passed: $script:tests"
 if (!$ReplayFolder) { return }
+$mapType = $mod.GetType('ReplayByCodeMod.MapSummary',$true)
+$mapRead = $mapType.GetMethod('FromFile',[Reflection.BindingFlags]'NonPublic,Static')
+$readOpening = $mapType.GetMethod('ReadOpening',[Reflection.BindingFlags]'NonPublic,Static')
+$isPve = $mapType.GetMethod('IsPve',[Reflection.BindingFlags]'NonPublic,Static')
+$mapFields = @('Map','Mode','Difficulty') | ForEach-Object { $mapType.GetField($_,[Reflection.BindingFlags]'NonPublic,Instance') }
+$pvp = [party.protocol.ReplaySnapshotS2C]::new()
+$pvp.Room = [party.model.Room]::new()
+$pvp.Room.MapId = 81003
+$pvp.Room.MapType = [int][MapModeType]::Standard
+$pvp.Room.Difficulty = 0
+$summary = $mapType.GetMethod('Read',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,@($pvp))
+Confirm-ReplayTest ($null -eq $summary) 'leave PVP to the native UI'
 $settle = $asm.GetType('GameLogic.Replay.ReplayLoader',$true).GetMethod('TryParseReplaySettlementOnly',[Reflection.BindingFlags]'Public,Static')
 $readAll = $asm.GetType('GameLogic.Replay.ReplayLoader',$true).GetMethod('LoadServerPackStream',[Reflection.BindingFlags]'Public,Static')
 $sampleCount = 0
+$profileData=[party.protocol.GetShowPlayerS2C]::new()
+$profileData.ShowData=[party.protocol.ShowPlayer]::new()
+$profileData.ShowData.IsShowFight=$true
 foreach ($folder in Get-ChildItem -LiteralPath $ReplayFolder -Directory) {
     if ($folder.Name -notmatch '^[0-9]{1,32}$') { continue }
     $path = Join-Path $folder.FullName $folder.Name
@@ -107,6 +132,26 @@ foreach ($folder in Get-ChildItem -LiteralPath $ReplayFolder -Directory) {
     Confirm-ReplayTest ($null -ne $end -and $null -ne $result.Item2) 'settlement and snapshot'
     $code=$parse.Invoke($null,@($folder.Name))
     Confirm-ReplayTest ($end.ReplayId -ceq $code) 'sample ID'
+    $row=[party.protocol.ShowPlayerShortFight]::new()
+    $row.Time=$end.FinishTime
+    $row.MapType=$end.MapType
+    $row.ReplayId=$end.ReplayId
+    $row.Version=$end.Version
+    $profileData.ShowData.Record.Add($row)
+    $map = $mapRead.Invoke($null,@([string]$code,[string]$path))
+    $room = $result.Item2.Room
+    $prefix = [byte[]]::new([Math]::Min(32768,$bytes.Length))
+    [array]::Copy($bytes,$prefix,$prefix.Length)
+    $opening = $readOpening.Invoke($null,@($prefix,$room.MapType))
+    if ($isPve.Invoke($null,@($room.MapType))) {
+        Confirm-ReplayTest ($map -and $mapFields[0].GetValue($map) -eq $room.MapId -and
+            $mapFields[1].GetValue($map) -eq $room.MapType -and $mapFields[2].GetValue($map) -eq $room.Difficulty) 'summary matches native room'
+        Confirm-ReplayTest ($opening -and $mapFields[0].GetValue($opening) -eq $room.MapId -and
+            $mapFields[1].GetValue($opening) -eq $room.MapType -and $mapFields[2].GetValue($opening) -eq $room.Difficulty) 'opening matches native settlement'
+    } else {
+        Confirm-ReplayTest ($null -eq $map -and $null -eq $opening) 'leave other modes untouched'
+    }
+    Confirm-ReplayTest ($null -eq $mapRead.Invoke($null,@('0',[string]$path))) 'ignore a different replay ID'
     $app,$res=$end.Version.Split('-')
     Confirm-ReplayTest ($null -eq $reject.Invoke($null,@($code,$end.ReplayId,$end.Version,$app,$res))) 'sample same version'
     Confirm-ReplayTest (!$exact.Invoke($null,@($end.Version,$app,'other'))) 'sample other version'
@@ -125,5 +170,18 @@ foreach ($folder in Get-ChildItem -LiteralPath $ReplayFolder -Directory) {
     Confirm-ReplayTest ((Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ceq $hash) 'source file unchanged'
     $sampleCount++
     Write-Output "Sample $sampleCount version $($end.Version) - OK"
+}
+if ($sampleCount) {
+    # The native profile update builds the history before any tab or row exists.
+    $profileModel=[GameLogic.PlayerCareer]::new()
+    $profileModel.UpdateData($profileData)
+    Confirm-ReplayTest ($profileModel.isShowFight -and $profileModel.Records.Count -eq $sampleCount) 'profile history ready without opening the list'
+    $lastTime=[long]::MaxValue
+    foreach ($item in $profileModel.Records) {
+        $match=$profileData.ShowData.Record | Where-Object ReplayId -CEQ $item.ReplayId | Select-Object -First 1
+        Confirm-ReplayTest ($match -and $item.Type -eq [GameLogic.BattleShortRecordType]::Battle -and
+            $item.MapType -eq $match.MapType -and $item.Time -le $lastTime) 'native profile history newest first, with mode and code'
+        $lastTime=$item.Time
+    }
 }
 Write-Output "Checked $sampleCount local replays. Total checks passed: $script:tests"

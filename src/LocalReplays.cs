@@ -31,6 +31,13 @@ namespace ReplayByCodeMod
         private static string ArchivePath(string code) { return SdkPath.Combine(ArchiveRoot, Valid(code) + ".replay"); }
         private static string NativePath(string code) { return SdkPath.Combine(NativeRoot, Valid(code), code); }
 
+        // Resolve Unity / SDK paths on the main thread. Only these three validated
+        // local files may be inspected by the background settlement reader.
+        internal static string[] SummaryPaths(string code)
+        {
+            return new[] { NativePath(code), ArchivePath(code), SdkPath.Combine(OldRoot, Valid(code) + ".replay") };
+        }
+
         private static string ExistingBackup(string code)
         {
             string path = ArchivePath(code);
