@@ -8,12 +8,12 @@
 
 ## 安装与更新
 
-本包为 **v0.2.2**，面向 .NET Standard 2.0，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) SDK 4.6.1 构建。
+本包为 **v0.2.3**，面向 .NET Standard 2.0，使用《吉星派对》Windows 客户端 3.3.0 和 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) SDK 4.6.1 构建。
 
 **Windows 安装步骤**
 
 1. 完全退出游戏，确认已安装 CesiumLoader。
-2. 使用 `ReplayByCodeMod-0.2.2.zip` 安装包。可在[项目发布页](https://github.com/Nqxall/ReplayByCodeMod/releases)查看已发布版本。带 `-source` 的压缩包供开发者使用。
+2. 使用 `ReplayByCodeMod-0.2.3.zip` 安装包。可在[项目发布页](https://github.com/Nqxall/ReplayByCodeMod/releases)查看已发布版本。带 `-source` 的压缩包供开发者使用。
 3. 解压后把整个 `ReplayByCodeMod` 文件夹放进游戏目录下的 `AstralParty_ModLoader\mods\`。升级时保留已有的 `data` 目录和自定义 `config.json`，覆盖其他同名文件。
 4. 重启游戏。在大厅按 **R**，或点击个人信息页顶部的 **回放功能增强  R**。
 
@@ -31,7 +31,7 @@ AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.dll
 AstralParty_ModLoader\mods\ReplayByCodeMod\ReplayByCodeMod.json
 ```
 
-在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.2.2 已就绪`，可以确认加载的版本。
+在 `AstralParty_ModLoader\logs` 最新的 `activity-mod-*.log` 中搜索 `ReplayByCodeMod` 和 `0.2.3 已就绪`，可以确认加载的版本。
 
 </details>
 

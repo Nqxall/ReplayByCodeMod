@@ -14,7 +14,7 @@ using UnityEngine.SceneManagement;
 using Account = UI.AccountInfoWindow;
 using LoadResult = System.ValueTuple<byte[], GameLogic.ReplayLogic.ReplayLoadStatus>;
 
-[assembly: ModManifest("回放功能增强", "0.2.2", "Nyxal",
+[assembly: ModManifest("回放功能增强", "0.2.3", "Nyxal",
     "用对局码或战绩打开回放，查看手牌和合作挑战的地图与难度。支持复制 UID、查看玩家资料、备注收藏、独立备份和跨版本试播。",
     Permissions = ModPermission.ReadGameState |
                   ModPermission.Input | ModPermission.UI | ModPermission.FileSystem | ModPermission.Network,
@@ -47,7 +47,7 @@ namespace ReplayByCodeMod
     public sealed partial class ReplayController : ModBase
     {
         public override string Name { get { return "回放功能增强"; } }
-        public override string Version { get { return "0.2.2"; } }
+        public override string Version { get { return "0.2.3"; } }
         public override string Author { get { return "Nyxal"; } }
         public override string Description { get { return "用对局码或战绩打开回放，查看各角色的手牌。在战绩中复制 UID、查看玩家资料。支持备注收藏、独立备份和跨版本试播。"; } }
 
@@ -270,8 +270,12 @@ namespace ReplayByCodeMod
         private void BeginLoad(string code, bool saveFile = false, bool localOnly = false, EventCallback0 back = null)
         {
             if (code == null) { Feedback("请输入完整的纯数字对局码。", true); return; }
-            var replay = ReadyReplay();
-            if (replay == null) { Feedback("请先退出房间、匹配或回放，再从大厅打开个人信息。", true); return; }
+            var replay = ReadyReplay(out var blocked);
+            if (replay == null)
+            {
+                Feedback((saveFile ? "号码和备注已保存。" : "") + blocked, true);
+                return;
+            }
             requested = code;
             savingFile = saveFile;
             if (saveFile) lastSaveNotice = null;
@@ -388,9 +392,10 @@ namespace ReplayByCodeMod
                     : "游戏未能读取这份回放。");
                 return;
             }
-            if (owner == null || owner != ReadyReplay())
+            var ready = ReadyReplay(out var blocked);
+            if (owner == null || owner != ready)
             {
-                Fail("当前游戏状态已改变，请回到大厅后重试。");
+                Fail(blocked ?? "当前游戏状态已改变，请回到大厅后重试。");
                 return;
             }
             string recorded, current, summary;
@@ -427,11 +432,6 @@ namespace ReplayByCodeMod
             if (LocalReplays.Archived(code))
             {
                 Feedback("号码和备注已保存，保留已有备份。", false);
-                return;
-            }
-            if (ReadyReplay() == null)
-            {
-                Feedback("号码和备注已保存。请回到大厅，点编辑再保存文件。", true);
                 return;
             }
             BeginLoad(code, true);
@@ -530,10 +530,11 @@ namespace ReplayByCodeMod
             }, out caption, 54, 21).name = "CancelLegacy";
             Button(pane, 256, 345, 364, "尝试播放", 0xFFCA56, 0x312407, delegate {
                 QueueMenu(delegate {
-                    if (source == null || ReadyReplay() != source)
+                    var ready = ReadyReplay(out var blocked);
+                    if (source == null || ready != source)
                     {
                         ShowMain(code, false);
-                        Feedback("当前状态已改变，请返回大厅后重试。", true);
+                        Feedback(blocked ?? "当前状态已改变，请返回大厅后重试。", true);
                         return;
                     }
                     owner = source;
@@ -559,15 +560,60 @@ namespace ReplayByCodeMod
             return GameLogicManager.hasInstance ? GameLogicManager.inst : null;
         }
 
-        private static ReplayLogic ReadyReplay()
+        private static string MatchBlockReason(MatchData data)
+        {
+            if (data == null) return null;
+            bool matching = data.MatchStatus == party.model.MatchTeamInfo.Types.State.Matching;
+            if (!data.InTeam)
+            {
+                // Native playback checks InTeam. Waiting/Playing alone cannot
+                // prove membership. Keep the extra queue guard during a sync,
+                // but Dispose clears both team fields without clearing status.
+                if (!matching) return null;
+                if (data.TeamId == 0 && data.TeamPlayers?.Count == 0) return null;
+            }
+            return matching
+                ? "正在匹配，请先取消匹配。"
+                : "当前仍在队伍中，请先退出队伍。";
+        }
+
+        private static bool ReplayBusy(ReplaySession session, bool hasRoom)
+        {
+            if (session == null || !session.IsReplay) return false;
+            // IsReplay is true even for a finished or failed session. A replay
+            // with a room, player, or pending load must still be left alone.
+            return hasRoom || session.CurrentPlayer != null ||
+                   (session.State != ReplayState.Finished && session.State != ReplayState.Error);
+        }
+
+        private string lastReplayBlock;
+        private ReplayLogic ReadyReplay(out string blocked)
         {
             var g = CurrentGame();
-            if (g == null || g.match == null || g.room == null || g.replay == null ||
-                g.room.IsInRoom || (g.replay.Session != null && g.replay.Session.IsReplay))
-                return null;
-            var m = g.match.matchData;
-            if (m != null && (m.InTeam || (int)m.MatchStatus != 0)) return null;
-            return g.match.CheckOperateForMatch() ? g.replay : null;
+            if (g == null || g.match == null || g.room == null || g.replay == null)
+                blocked = "游戏数据尚未就绪，请稍后重试。";
+            else if (ReplayBusy(g.replay.Session, g.room.curRoomInfo != null))
+                blocked = "请先退出当前回放。";
+            else if (g.room.IsInRoom)
+                blocked = "请先退出当前房间或对局。";
+            else
+            {
+                blocked = MatchBlockReason(g.match.matchData);
+                if (blocked == null && !g.match.CheckOperateForMatch())
+                    blocked = "游戏暂不允许此操作，请检查匹配状态。";
+            }
+            if (blocked != null && blocked != lastReplayBlock)
+            {
+                var data = g?.match?.matchData;
+                var session = g?.replay?.Session;
+                // No replay code, team ID or player data in diagnostics.
+                Log.Info("回放操作未执行：" + blocked +
+                    " 匹配=" + (data == null ? "-" : data.MatchStatus.ToString()) +
+                    " 组队=" + (data?.InTeam == true) +
+                    " 回放=" + (session == null ? "-" : session.State.ToString()));
+            }
+            lastReplayBlock = blocked;
+            return blocked == null ? g.replay : null;
         }
 
         // Queue actions for the next update. Only consume Escape when it is

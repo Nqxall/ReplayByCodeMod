@@ -495,6 +495,9 @@ namespace Core.Net {
     }
 }
 namespace party.model {
+    public class MatchTeamInfo {
+        public static class Types { public enum State { None, Waiting, Matching, Playing } }
+    }
     public class Room {
         public static class Types { public enum State { Waiting,Running } }
         public Types.State State;
@@ -598,6 +601,12 @@ namespace GameLogic {
     }
 }
 namespace GameLogic.Replay {
+    public enum ReplayState { None, Loading, PreparingScene, Playing, Paused, Finished, Error }
+    public class ReplaySession {
+        public ReplayState State;
+        public object CurrentPlayer;
+        public bool IsReplay,IsPlaying,IsPaused;
+    }
     public class Finish { public string ReplayId="123", Version="3.3.0-2.0.0"; public int MapType; public long RoomId; }
     public static class ReplayLoader {
         public static Finish finish=new Finish();
@@ -626,15 +635,22 @@ namespace GameLogic.Replay {
 namespace GameLogic {
     using Cysharp.Threading.Tasks;
     public class Room { public bool IsInRoom; public RoomInfo curRoomInfo; }
-    public class SessionData {
-        public bool IsReplay,IsPlaying,IsPaused;
+    public class SessionData : GameLogic.Replay.ReplaySession {
         public GameLogic.Replay.ReplayLoader.PackageData CurrentPackage;
         public RoomInfo CurrentRoom;
     }
+    public class MatchData {
+        public long TeamId;
+        public readonly System.Collections.Generic.List<RoomPlayer> TeamPlayers=new System.Collections.Generic.List<RoomPlayer>();
+        public bool InTeam=>TeamId!=0 && TeamPlayers.Count>0;
+        public party.model.MatchTeamInfo.Types.State MatchStatus;
+        // The game's Dispose removes team context, but retains MatchStatus.
+        public void Dispose(){TeamId=0;TeamPlayers.Clear();}
+    }
     public class Match {
-        public bool InTeam; public int MatchStatus;
-        public Match matchData=>this;
-        public bool CheckOperateForMatch()=>!InTeam;
+        public MatchData matchData=new MatchData();
+        public bool allowed=true;
+        public bool CheckOperateForMatch()=>allowed && !matchData.InTeam;
     }
     public class GameLogicManager {
         public FriendLogic friend=new FriendLogic();
@@ -1335,11 +1351,17 @@ namespace ReplayByCodeMod.Tests {
             UnityEngine.GUIUtility.broken=false;ClickCancel();Frames();
             g.room.IsInRoom=true;Actions().children[2].onClick.action();Frames();
             Verify(r.requests==baseline && Editor()!=null,"watch retains room guard");g.room.IsInRoom=false;ClickCancel();Frames();
+            var match=g.match.matchData;
+            match.TeamId=17;match.TeamPlayers.Add(new GameLogic.RoomPlayer());
+            match.MatchStatus=party.model.MatchTeamInfo.Types.State.Waiting;
+            match.Dispose();
             int before=r.shows;
             r.cached=false;
             watch=Actions().children[2];
             watch.onClick.action();watch.onClick.action();c.OnUpdate();
             Verify(r.requests==baseline+1 && r.last==idA && !r.save && !GTextInput.last.editable && UnityEngine.GUIUtility.writes==2,"direct watch once, no copy or second confirmation");
+            Verify(Form().children.Exists(item=>item is GTextField label && label.text=="正在向游戏请求回放…"),
+                "direct watch shows request status after leaving a team");
             r.fetch.status.IsCompleted=true;c.OnUpdate();Verify(r.shows==before && GTextInput.last.editable,"reject mismatch on direct path");
             ClickCancel();Frames();
             ReplayLoader.finish.ReplayId=idA;
@@ -1349,9 +1371,31 @@ namespace ReplayByCodeMod.Tests {
             ReplayLoader.finish.Version="3.3.0-2.0.0";
             r.cached=false;Actions().children[2].onClick.action();Frames();r.fetch.status.IsCompleted=true;c.OnUpdate();
             Verify(r.shows==before+1 && !r.save && r.last==idA,"native direct handoff for selected code");
+            Verify(match.MatchStatus==party.model.MatchTeamInfo.Types.State.Waiting,
+                "replay entry leaves native status untouched");
+            match.MatchStatus=party.model.MatchTeamInfo.Types.State.None;
             r.opening.status.value=r.opening.status.IsCompleted=true;c.OnUpdate();Frames();
             Verify(!profile.isShowing && Actions()==null,"actions removed with profile");
             profile.Show();Frames();Verify(Actions()!=null,"reopen profile");
+            // Keep using the same controller and account. A replay can leave
+            // a terminal state behind without the user ever entering a queue.
+            var session=r.Session;
+            int exitCount=r.exits;
+            foreach(var state in new[]{ReplayState.None,ReplayState.Finished,ReplayState.Error,ReplayState.None}){
+                session.CurrentPackage=null;session.CurrentPlayer=null;
+                session.State=state;session.IsReplay=state!=ReplayState.None;
+                int priorRequests=r.requests,priorShows=r.shows;
+                Actions().children[2].onClick.action();c.OnUpdate();
+                Verify(r.requests==priorRequests+1 && !GTextInput.last.editable && r.last==idA &&
+                    Form().children.Exists(item=>item is GTextField label && label.text=="正在向游戏请求回放…"),
+                    "one click after replay-only return "+state);
+                r.fetch.status.IsCompleted=true;c.OnUpdate();
+                Verify(r.shows==priorShows+1 && r.exits==exitCount,"no extra confirmation or forced exit "+state);
+                r.opening.status.value=r.opening.status.IsCompleted=true;c.OnUpdate();Frames();
+                Verify(!profile.isShowing && Editor()==null,"successful handoff from profile "+state);
+                profile.Show();Frames();
+            }
+            session.State=ReplayState.None;session.IsReplay=false;session.CurrentPackage=null;
             main.showFight.selectedIndex=0;Frames();Verify(Actions()==null,"hide on card close");
             Verify(Top()==tips && tips.touchable && tips.isShowing,"watch and save leave native notifications intact");
             tips.HideImmediately();
@@ -1912,10 +1956,28 @@ namespace ReplayByCodeMod.Tests {
             InputService.pressed=false;c.OnUpdate();
             Enter("../");Verify(r.requests==0,"invalid");
             g.room.IsInRoom=true;Enter();Verify(r.requests==0,"room");g.room.IsInRoom=false;
-            g.match.MatchStatus=2;Enter();Verify(r.requests==0,"match");g.match.MatchStatus=0;
-            g.match.InTeam=true;Enter();Verify(r.requests==0,"team");g.match.InTeam=false;
-            r.Session.IsReplay=true;Enter();Verify(r.requests==0,"replay");r.Session.IsReplay=false;
+            var match=g.match.matchData;
+            match.TeamId=123;match.MatchStatus=party.model.MatchTeamInfo.Types.State.Matching;
+            Enter();Verify(r.requests==0,"active match with team id before roster arrives");
+            match.TeamPlayers.Add(new GameLogic.RoomPlayer());
+            match.MatchStatus=party.model.MatchTeamInfo.Types.State.None;
+            Enter();Verify(r.requests==0,"active team before match status arrives");
+            match.MatchStatus=party.model.MatchTeamInfo.Types.State.Matching;
+            match.TeamId=0;Enter();Verify(r.requests==0,"still has a roster during team transition");
+            match.Dispose();g.match.allowed=false;Enter();Verify(r.requests==0,"respect native match veto");
+            g.match.allowed=true;
+            r.Session.IsReplay=true;
+            foreach(var state in new[]{ReplayState.Loading,ReplayState.PreparingScene,ReplayState.Playing,ReplayState.Paused}){
+                r.Session.State=state;Enter();Verify(r.requests==0,"protect active replay "+state);
+            }
+            r.Session.State=ReplayState.Finished;r.Session.CurrentPlayer=new object();
+            Enter();Verify(r.requests==0,"finished replay still owns player");r.Session.CurrentPlayer=null;
+            g.room.curRoomInfo=new RoomInfo();Enter();Verify(r.requests==0,"finished replay still owns room");
+            g.room.curRoomInfo=null;r.Session.IsReplay=false;r.Session.State=ReplayState.None;
             Enter(" 123 ");Enter();Verify(r.requests==1 && !r.save && r.last=="123" && !GTextInput.last.editable,"no duplicate, temp");
+            Verify(match.MatchStatus==party.model.MatchTeamInfo.Types.State.Matching && match.TeamId==0,
+                "ignore stale matching status without changing it");
+            match.MatchStatus=party.model.MatchTeamInfo.Types.State.None;
             VerifyHeaderClose(false);
             ClickOutside();Verify(Top()==profile && Editor()==null,"outside close in progress");
             r.fetch.status.IsCompleted=true;c.OnUpdate();Verify(r.fetch.status.consumed && r.shows==0,"discard late result");
@@ -1933,7 +1995,12 @@ namespace ReplayByCodeMod.Tests {
             ReplayLoader.finish=new Finish();
             Enter();g.room.IsInRoom=true;r.fetch.status.IsCompleted=true;c.OnUpdate();
             Verify(r.shows==0 && Editor()==panel,"room changed");g.room.IsInRoom=false;
+            Enter();match.TeamId=99;match.MatchStatus=party.model.MatchTeamInfo.Types.State.Matching;
+            r.fetch.status.IsCompleted=true;c.OnUpdate();
+            Verify(r.shows==0 && Editor()==panel && GTextInput.last.editable,"matching started during replay download");
+            match.Dispose();match.MatchStatus=party.model.MatchTeamInfo.Types.State.Playing;
             Enter();r.fetch.status.IsCompleted=true;c.OnUpdate();Verify(r.shows==1 && Top()==profile,"request native");
+            match.MatchStatus=party.model.MatchTeamInfo.Types.State.None;
             r.opening.status.value=false;r.opening.status.IsCompleted=true;c.OnUpdate();
             Verify(Top()==profile && Editor()!=null && GTextInput.last.editable,"native rejected, can retry");
             var children=Form().children;

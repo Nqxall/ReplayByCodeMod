@@ -60,6 +60,34 @@ Confirm-ReplayTest ($records -and $records.FieldType.GetGenericTypeDefinition() 
     $records.FieldType.GetGenericArguments()[0] -eq $asm.GetType('GameLogic.BattleShortRecord',$true)) 'profile carries native battle history'
 $self=$asm.GetType('GameLogic.AccountLogic',$true).GetMethod('IsSelf',[type[]]@([long]))
 Confirm-ReplayTest ($self -and $self.ReturnType -eq [bool]) 'same profile visibility check as the game'
+$matchBlock = $type.GetMethod('MatchBlockReason',[Reflection.BindingFlags]'NonPublic,Static')
+$matchData = [GameLogic.MatchData]::new()
+foreach ($state in [Enum]::GetValues($matchData.GetType().GetProperty('MatchStatus').PropertyType)) {
+    $team = [party.model.MatchTeamInfo]::new()
+    $team.Id = 17L
+    $team.State = $state
+    $matchData.UpdateMatchInfo($team)
+    if ($state -eq [party.model.MatchTeamInfo+Types+State]::Matching) {
+        Confirm-ReplayTest ($null -ne $matchBlock.Invoke($null,@($matchData))) 'match in progress before roster synchronization'
+    }
+    $matchData.Dispose()
+    $previousStatus = $matchData.MatchStatus
+    Confirm-ReplayTest (!$matchData.InTeam -and $matchData.TeamId -eq 0 -and $null -eq $matchBlock.Invoke($null,@($matchData)) -and
+        $matchData.MatchStatus -eq $previousStatus) "release after native team disposal ($state)"
+}
+# Exercise the game's own detached session in this process. No live manager
+# is loaded, and no room, UI, or server request is involved.
+$sessionType = $asm.GetType('GameLogic.Replay.ReplaySession',$true)
+$session = [Activator]::CreateInstance($sessionType)
+$sessionState = $sessionType.GetProperty('State')
+$transition = $sessionType.GetMethod('SetState',[Reflection.BindingFlags]'Instance,NonPublic')
+$replayBusy = $type.GetMethod('ReplayBusy',[Reflection.BindingFlags]'NonPublic,Static')
+foreach ($state in [Enum]::GetValues($sessionState.PropertyType)) {
+    $transition.Invoke($session,@($state))
+    $active = $state.ToString() -notin 'None','Finished','Error'
+    Confirm-ReplayTest ($replayBusy.Invoke($null,@($session,$false)) -eq $active) "replay without room ($state)"
+    Confirm-ReplayTest ($replayBusy.Invoke($null,@($session,$true)) -eq ($state.ToString() -ne 'None')) "replay with room ($state)"
+}
 foreach ($key in 'Enabled','OpenPanelKey','PageSize','ShowReplayHands','ReplayHandRows','ShowRecordUid','ShowRecordMap','OnlineRecordMap') {
     Confirm-ReplayTest (![string]::IsNullOrWhiteSpace($settings._comments.$key.'zh-Hans')) "config doc $key"
 }
@@ -117,6 +145,9 @@ Confirm-ReplayTest ($null -eq $summary) 'leave PVP to the native UI'
 $settle = $asm.GetType('GameLogic.Replay.ReplayLoader',$true).GetMethod('TryParseReplaySettlementOnly',[Reflection.BindingFlags]'Public,Static')
 $readAll = $asm.GetType('GameLogic.Replay.ReplayLoader',$true).GetMethod('LoadServerPackStream',[Reflection.BindingFlags]'Public,Static')
 $sampleCount = 0
+$session = [Activator]::CreateInstance($sessionType)
+$loadSession = $sessionType.GetMethod('LoadBytes')
+$clearSession = $sessionType.GetMethod('Clear')
 $profileData=[party.protocol.GetShowPlayerS2C]::new()
 $profileData.ShowData=[party.protocol.ShowPlayer]::new()
 $profileData.ShowData.IsShowFight=$true
@@ -127,6 +158,9 @@ foreach ($folder in Get-ChildItem -LiteralPath $ReplayFolder -Directory) {
     $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash
     $readRaw = $asm.GetType('GameLogic.Replay.ReplayLoader',$true).GetMethod('LoadFromLocalFile',[Reflection.BindingFlags]'Public,Static')
     $bytes=$readRaw.Invoke($null,@([string]$path))
+    Confirm-ReplayTest ($loadSession.Invoke($session,(,[object]$bytes)) -and $replayBusy.Invoke($null,@($session,$false))) 'protect native loading session'
+    $clearSession.Invoke($session,$null)
+    Confirm-ReplayTest (!$replayBusy.Invoke($null,@($session,$false))) 'next replay available after native exit'
     $result=$settle.Invoke($null,(,[object]$bytes))
     $end=$result.Item1
     Confirm-ReplayTest ($null -ne $end -and $null -ne $result.Item2) 'settlement and snapshot'

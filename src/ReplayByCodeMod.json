@@ -1,7 +1,7 @@
 {
   "id": "ReplayByCodeMod",
   "name": "回放功能增强",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "author": "Nyxal",
   "description": "用对局码或战绩打开回放，查看手牌和合作挑战的地图与难度。支持复制 UID、查看玩家资料、备注收藏、独立备份和跨版本试播。",
   "permissions": 961,
