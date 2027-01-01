@@ -28,8 +28,8 @@ namespace UnityEngine {
         }}
     }
     public struct Color {
-        public float r,g,b;
-        public Color(float r,float g,float b,float a){this.r=r;this.g=g;this.b=b;}
+        public float r,g,b,a;
+        public Color(float r,float g,float b,float a){this.r=r;this.g=g;this.b=b;this.a=a;}
     }
     public enum KeyCode { None, F6, Escape, R, LeftShift, RightShift, LeftControl, RightControl, LeftAlt, RightAlt }
     public static class PlayerPrefs {
@@ -153,7 +153,7 @@ namespace Cysharp.Threading.Tasks {
     }
 }
 namespace FairyGUI {
-    public enum AlignType { Center,Left }
+    public enum AlignType { Center,Left,Right }
     public enum VertAlignType { Middle }
     public enum AutoSizeType { None,Shrink }
     public enum FillType { ScaleNoBorder }
@@ -169,11 +169,12 @@ namespace FairyGUI {
         public void Remove(EventCallback1 cb) { listener-=cb; }
     }
     public delegate void EventCallback1(EventContext ctx);
-    public class InputEvent { public bool ctrlOrCmd,alt,shift; public UnityEngine.KeyCode keyCode; }
+    public class InputEvent { public int button; public bool ctrlOrCmd,alt,shift; public UnityEngine.KeyCode keyCode; }
     public class EventContext {
         public object sender,initiator;
         public InputEvent inputEvent=new InputEvent();
-        public bool stopped;
+        public bool stopped,captured;
+        public void CaptureTouch(){captured=true;}
         public void StopPropagation(){stopped=true;}
     }
     public class KeyEvents {
@@ -194,6 +195,9 @@ namespace FairyGUI {
         public UnityEngine.Vector2 touchPosition;
         public object focus;
         public static Stage inst=new Stage();
+        public event System.Action beforeUpdate;
+        public int DrawListeners=>beforeUpdate?.GetInvocationList().Length??0;
+        public void Draw()=>beforeUpdate?.Invoke();
         public KeyEvents onKeyDown=new KeyEvents();
         public bool isDisposed;
     }
@@ -273,6 +277,7 @@ namespace FairyGUI {
         public string name;
         public int sortingOrder;
         public Events onClick=new Events();
+        public Events onRollOver=new Events(),onRollOut=new Events(),onTouchBegin=new Events(),onTouchEnd=new Events();
         public System.Collections.Generic.List<GComponent> children = new System.Collections.Generic.List<GComponent>();
         public void RemoveEventListeners(){onClick=new Events();}
         public int numChildren=>children.Count;
@@ -330,13 +335,21 @@ namespace FairyGUI {
     }
     public class GGraph:GComponent {
         public bool DisposeCirMovie;
+        public int polygonDraws;
+        public System.Collections.Generic.IList<UnityEngine.Vector2> polygon;
+        public UnityEngine.Color color;
+        public void DrawPolygon(float w,float h,System.Collections.Generic.IList<UnityEngine.Vector2> points,UnityEngine.Color fill){
+            if(points.Count<3)throw new System.Exception("missing icon");
+            SetSize(w,h);color=fill;polygon=points;polygonDraws++;
+        }
         public void DrawRect(float w,float h,int border,UnityEngine.Color c,UnityEngine.Color bg){SetSize(w,h);}
-        public void DrawRoundRect(float w,float h,UnityEngine.Color c,float[] r){}
+        public void DrawRoundRect(float w,float h,UnityEngine.Color c,float[] r){SetSize(w,h);color=c;}
     }
     public class TextFormat { public int size,letterSpacing;public string font;public bool bold;public UnityEngine.Color color; }
     public class GTextField:GComponent {
         public TextFormat textFormat=new TextFormat();
         public UnityEngine.Color color; public string text;
+        public float textWidth=>(text?.Length??0)*textFormat.size;
         public float stroke; public UnityEngine.Color strokeColor;
         public AlignType align; public VertAlignType verticalAlign; public AutoSizeType autoSize; public bool singleLine;
     }
@@ -400,6 +413,7 @@ namespace UI {
         public UIAccountInfo_Com_Main(){ AddChild(com_Fight);AddChild(list_FightData);AddChild(com_Label); }
     }
     public class UIAccountInfo_Button_Replay:FairyGUI.GComponent {
+        public FairyGUI.Controller type=new FairyGUI.Controller();
         public FairyGUI.GTextField txt_Play=new FairyGUI.GTextField{touchable=false,text="播放"};
         public FairyGUI.GImage background=new FairyGUI.GImage{touchable=false};
         public FairyGUI.Controller states;
@@ -407,6 +421,7 @@ namespace UI {
         public UIAccountInfo_Button_Replay(){AddChild(background);AddChild(txt_Play);}
     }
     public class UIAccountInfo_Button_RankInfo:FairyGUI.GComponent {
+        public FairyGUI.Controller GameMode=new FairyGUI.Controller(),PVEResult=new FairyGUI.Controller();
         public FairyGUI.GTextField txt_PlayerNick=new FairyGUI.GTextField{autoSize=FairyGUI.AutoSizeType.Shrink,touchable=false};
         public FairyGUI.GTextField txt_HeroNick=new FairyGUI.GTextField{autoSize=FairyGUI.AutoSizeType.Shrink,touchable=false};
         public UIAccountInfo_Button_RankInfo(){
@@ -423,13 +438,19 @@ namespace UI {
         public FairyGUI.GTextField txt_Time=new FairyGUI.GTextField();
         public FairyGUI.GTextField txt_ReplayId=new FairyGUI.GTextField();
         public UIAccountInfo_Button_Replay btn_ReplayPlay=new UIAccountInfo_Button_Replay{visible=false};
+        public UIAccountInfo_Button_Replay btn_ReplaySave=new UIAccountInfo_Button_Replay{visible=false,opaque=true};
+        public FairyGUI.GComponent btn_ReplaySaving=new FairyGUI.GComponent{visible=false};
         public FairyGUI.GComponent btn_CopyReplayId=new FairyGUI.GComponent{visible=false};
         public UIAccountInfo_Com_FightInfo(){
             AddChild(txt_Time); AddChild(txt_ReplayId);AddChild(btn_ReplayPlay);AddChild(btn_CopyReplayId);
+            AddChild(btn_ReplaySave);AddChild(btn_ReplaySaving);
+            btn_ReplaySave.SetXY(8,595);btn_ReplaySave.SetSize(174,62);
+            btn_ReplayPlay.opaque=true;btn_ReplayPlay.type.selectedIndex=1;
             SetXY(80,142);SetSize(384,586);
             btn_ReplayPlay.SetXY(200,595);btn_ReplayPlay.SetSize(174,62);
             txt_Time.SetXY(4,540);txt_Time.SetSize(376,39);
             txt_ReplayId.SetXY(0,0);txt_ReplayId.SetSize(312,66);
+            btn_CopyReplayId.SetXY(320,5);btn_CopyReplayId.SetSize(56,56);btn_CopyReplayId.opaque=true;
         }
     }
     public class BaseWindow:FairyGUI.Window {}
@@ -437,6 +458,9 @@ namespace UI {
     // the cached BaseWindow in GRoot with visible and touchable still set.
     public class SystemTipsWindow:BaseWindow {
         public bool messageVisible;
+        public string lastTip;
+        public float secondsShown;
+        public void ShowTips(string message,float seconds){lastTip=message;secondsShown=seconds;ShowNotice();}
         public void ShowNotice(){if(!isShowing) Show();messageVisible=true;}
         public void ExpireNotice(){messageVisible=false;}
     }
@@ -448,6 +472,7 @@ namespace UI {
         private static UIManager singleton=new UIManager();
         public static int premature;
         public static UIManager inst {get { if(!hasInstance)premature++;return singleton; }}
+        public SystemTipsWindow systemTips;
         public IBasePanel currentPanel;
     }
     public class AccountInfoWindow:BaseWindow {
@@ -457,6 +482,25 @@ namespace UI {
         public Cysharp.Threading.Tasks.UniTask waiting;
         private GameLogic.PlayerCareer playerCareer=new GameLogic.PlayerCareer();
         public GameLogic.PlayerCareer Career=>playerCareer;
+        public GameLogic.BattleShortRecord saving;
+        public int downloads;
+        private void SaveReplayFile(GameLogic.BattleShortRecord record){
+            var main=((UIAccountInfoWindow)contentPane).com_Main;
+            saving=record;++downloads;
+            main.list_FightData.touchable=false;
+            main.com_Fight.btn_ReplaySaving.visible=true;
+        }
+        public void CompleteSave(bool success){
+            var main=((UIAccountInfoWindow)contentPane).com_Main;
+            var view=main.com_Fight;
+            main.list_FightData.touchable=true;
+            view.btn_ReplaySaving.visible=false;
+            if(success){
+                GameLogic.GameLogicManager.inst.replay.cached=true;
+                view.btn_ReplaySave.visible=view.btn_ReplayPlay.visible=view.btn_CopyReplayId.visible=false;
+            }
+            saving=null;
+        }
         private System.Collections.Generic.List<GameLogic.RecordRank> rankData;
         public System.Collections.Generic.List<GameLogic.RecordRank> Ranks {get=>rankData;set=>rankData=value;}
         public AccountInfoWindow(){ sortingOrder=300;contentPane=new UIAccountInfoWindow(); }
@@ -502,7 +546,9 @@ namespace party.model {
         public static class Types { public enum State { Waiting,Running } }
         public Types.State State;
         public long Id; public int MapId,MapType,Difficulty;
+        public System.Collections.Generic.List<Player> Players=new System.Collections.Generic.List<Player>();
     }
+    public class Player { public long Id; }
     public class PlayerFightData { public string Name;public long PlayerId; }
 }
 public enum MapModeType { Standard=1, Pve=4, CampaignPve=6, PracticePve=9, Pvenovice=10, MutatorPve=12 }
@@ -538,12 +584,26 @@ namespace Core.Net {
 namespace party.protocol {
     public class RunningGameS2C { public party.model.Room Room; }
     public class ReplaySnapshotS2C { public party.model.Room Room; }
-    public class GameFinishS2C { public string ReplayId; public long RoomId; public int MapType; }
+    public class GameFinishS2C {
+        public string ReplayId; public long RoomId; public int MapType;
+        public System.Collections.Generic.Dictionary<long,int> Rank=new System.Collections.Generic.Dictionary<long,int>();
+    }
 }
 namespace GameLogic {
     public enum BattleShortRecordType { Battle, Replay }
     public class BattleShortRecord {
         public BattleShortRecordType Type;
+        public string Version="3.3.0-2.0.0";
+        public bool IsValidVersion()=>Version==Core.GameSettings.APP_VERSION+"-"+Core.GameSettings.RES_VERSION;
+        public int Rank,HeroId;
+        private party.protocol.GameFinishS2C _gf;
+        public void Settlement(long first,int rank){
+            _gf=new party.protocol.GameFinishS2C{ReplayId=ReplayId,MapType=MapType};
+            for(int i=0;i<4;i++){
+                _lastSnapshot.Room.Players.Add(new party.model.Player{Id=first+i});
+                if(rank!=0)_gf.Rank[first+i]=MapType==1 ? i+1 : rank;
+            }
+        }
         public string ReplayId;
         public int MapType;
         private party.protocol.ReplaySnapshotS2C _lastSnapshot;
@@ -590,6 +650,7 @@ namespace GameLogic {
     }
     public class AccountLogic {
         public long selfId;
+        public long GetPlayerID()=>selfId;
         public bool IsSelf(long id)=>id>0 && id==selfId;
         public int visits;
         public long last;
@@ -617,6 +678,8 @@ namespace GameLogic.Replay {
             if(data[0]==51)throw new System.FormatException();
             if(data[0]==77)return (new Finish { ReplayId="66005",MapType=4 },
                 new party.protocol.ReplaySnapshotS2C { Room=new party.model.Room{MapType=4,MapId=82016,Difficulty=0} });
+            if(data[0]==78)return (new Finish { ReplayId="99110",MapType=1 },
+                new party.protocol.ReplaySnapshotS2C { Room=new party.model.Room{MapType=1,MapId=81003,Difficulty=0} });
             return (data[0]==52 ? new Finish {ReplayId="999999"} : finish,missing || data[0]==53 ? null : new party.protocol.ReplaySnapshotS2C());
         }
         public class PackageData {
@@ -673,7 +736,8 @@ namespace GameLogic {
         public void ExitReplay(){exits++; Session.CurrentPackage=null;}
         public UniTask<(byte[],ReplayLoadStatus)> fetch;
         public UniTask<bool> opening;
-        public bool IsReplayCached(string id)=>cached;
+        public int cacheChecks;
+        public bool IsReplayCached(string id){cacheChecks++;return cached;}
         public UniTask<(byte[],ReplayLoadStatus)> TryLoadReplayFile(string code,bool needSave) {
             last=code; save=needSave; requests++;
             fetch=new UniTask<(byte[],ReplayLoadStatus)>();
@@ -708,10 +772,12 @@ namespace CesiumLoader.SDK.Gameplay {
 namespace UI {
     public class UIAccount_Button_FightData:FairyGUI.GComponent {
         public GameLogic.BattleShortRecord Record;
+        public FairyGUI.Controller status=new FairyGUI.Controller();
+        public FairyGUI.GTextField txt_Rank=new FairyGUI.GTextField(),txt_HeroName=new FairyGUI.GTextField();
         public FairyGUI.GTextField txt_MapMode=new FairyGUI.GTextField();
-        public UIAccount_Button_FightData(){AddChild(txt_MapMode);}
+        public UIAccount_Button_FightData(){AddChild(txt_MapMode);AddChild(txt_Rank);AddChild(txt_HeroName);}
     }
-    public enum UIStringType { Map,GameMode,ChoosingTimeLimit }
+    public enum UIStringType { Map,GameMode,ChoosingTimeLimit,Spectate }
     public class TestMapConfig { public int MapName,MapModeGroup,NameID,DescriptionID; }
     public class TextureLoader:FairyGUI.GLoader {
         public static int loads;
@@ -722,6 +788,7 @@ namespace UI {
         public static TestMapConfig GetGameModeInfoConfigure(int mode)=>new TestMapConfig{MapModeGroup=mode==4 ? 1 : 0,NameID=mode};
         public static TestMapConfig GetChoosingTimeLimitDifficultyConfigure(int diff)=>diff>4 ? null : new TestMapConfig{DescriptionID=diff+100};
         public static string GetLocal(int id,UIStringType category){
+            if(id==1009 && category==UIStringType.Spectate)return "对局码已复制";
             if(category==UIStringType.GameMode)return id==1?"标准模式":"其他模式";
             if(category==UIStringType.ChoosingTimeLimit)return id==100?"普通":id==104?"极限":"疯狂";
             return id==82016?"异变图书馆":id==82017?"森秋幻境":"对战地图";
@@ -867,7 +934,9 @@ namespace ReplayByCodeMod.Tests {
             native.onClick.Add(tips.ShowNotice);
             var initial=Launcher();
             var actions=Actions();
-            native.onClick.action();Frames();
+            var copy=Hit(profile.contentPane,detail.x+348,detail.y+33);
+            Verify(copy==native,"native copy still receives taps");
+            DispatchClick(copy);Frames();
             Verify(Top()==tips && tips.messageVisible && tips.touchable,"native copy displays a notification above the profile");
             tips.ExpireNotice();Frames(3600);
             Verify(Top()==tips && !tips.messageVisible && tips.isShowing && tips.onStage && tips.visible && tips.touchable,"persistent notification layer is untouched");
@@ -1137,7 +1206,20 @@ namespace ReplayByCodeMod.Tests {
             var first=Uid(0);
             Frames();
             Verify(clicks==4 && Uid(0)==first && slots[0].numChildren==3,"native click, no duplicate UID");
+            // A late nickname refresh can change the label or the model independently.
+            profile.Ranks[0].data.Name="改名后的玩家";
+            Frames(30);
+            Verify(Uid(0)==first && first.parent.visible && first.text=="UID "+ids[0] &&
+                slots[0].txt_PlayerNick.y==40,"first UID survives a player rename after the card opens");
+            slots[0].txt_PlayerNick.text="[color=#ff7799]新昵称[/color]";
+            slots[1].txt_PlayerNick.text="更新后的显示名";
+            Frames(30);
+            Verify(Uid(0)==first && Uid(1)?.text=="UID "+ids[1] && slots[0].numChildren==3 &&
+                slots[0].txt_PlayerNick.text=="[color=#ff7799]新昵称[/color]",
+                "late styling or an alias does not replace or hide the bound UID");
             PlayerClickCases(main,slots,ids);
+            profile.Ranks[0].data.Name=slots[0].txt_PlayerNick.text=names[0];
+            slots[1].txt_PlayerNick.text=names[1];
             first=Uid(0);
             main.list_FightData.touchable=false;c.OnUpdate();
             Verify(!first.parent.visible && !Uid(3).parent.visible,"hold old IDs back during a switch");
@@ -1162,6 +1244,16 @@ namespace ReplayByCodeMod.Tests {
             main.showFight.selectedIndex=0;c.OnUpdate();
             Verify(Restored(0) && replay.requests==requests,"close restores rows without replay requests");
             profile.Ranks=null;profile.contentPane=prior;Frames();
+        }
+        static void PublicHistory(params string[] codes) {
+            var main=((UI.UIAccountInfoWindow)profile.contentPane).com_Main;
+            main.dataType.selectedIndex=1;
+            profile.Career.playerId=GameLogicManager.inst.account.selfId+12345;
+            profile.Career.isShowFight=true;
+            var records=profile.Career.Records=new System.Collections.Generic.List<GameLogic.BattleShortRecord>();
+            foreach(string code in codes)records.Add(new GameLogic.BattleShortRecord(code,1));
+            var card=main.com_Fight;
+            card.btn_ReplayPlay.visible=card.btn_ReplaySave.visible=card.btn_CopyReplayId.visible=false;
         }
         static void ProfileTimingCases() {
             var ui=(UI.UIAccountInfoWindow)profile.contentPane;
@@ -1222,10 +1314,10 @@ namespace ReplayByCodeMod.Tests {
             var oldPlay=detail.btn_ReplayPlay;
             Verify(oldPlay.displayObject.onClick.capture!=null && !oldPlay.displayObject.grayed &&
                 Actions().children.Count==1,"native legacy play on first update");
-            detail.btn_ReplayPlay.visible=false;c.OnUpdate();
-            Verify(Find(Actions(),"WatchReplayCode")!=null && !oldPlay.isDisposed &&
-                   oldPlay.displayObject.onClick.capture==null && oldPlay.displayObject.grayed,
-                   "switch to friend on first update");
+            PublicHistory(detail.txt_ReplayId.text);c.OnUpdate();
+            Verify(Find(Actions(),"WatchReplayCode")==null && !oldPlay.isDisposed &&
+                   oldPlay.visible && oldPlay.displayObject.onClick.capture!=null && !oldPlay.displayObject.grayed,
+                   "switch from native legacy to public history without a second play button");
             Launcher().onClick.action();c.OnUpdate();
             var editor=Editor();
             ui.touchableChildes=false;ui.alpha=0.2f;
@@ -1235,6 +1327,83 @@ namespace ReplayByCodeMod.Tests {
             c.OnUpdate();c.OnUpdate();
             Verify(editor.isDisposed && outgoing.isDisposed && oldBar.isDisposed &&
                    Launcher()!=null && ModChildren()==1,"no stale UI after native pane replacement");
+        }
+        static void GuestDrawCases() {
+            var stage=Stage.inst;
+            var ui=(UI.UIAccountInfoWindow)profile.contentPane;
+            var main=ui.com_Main;
+            var view=main.com_Fight;
+            var list=main.list_FightData;
+            var copy=view.btn_CopyReplayId;
+            var play=view.btn_ReplayPlay;
+            var save=view.btn_ReplaySave;
+            bool Visible()=>copy.visible && save.visible && play.visible;
+            void HideButtons(){copy.visible=save.visible=play.visible=false;}
+            var r=GameLogicManager.inst.replay;
+            int requests=r.requests,writes=UnityEngine.GUIUtility.writes,downloads=profile.downloads;
+            bool cached=r.cached;
+            r.cached=false;
+            PublicHistory("451","452","453");
+            profile.Career.Records[1].Version="3.3.0-1.0.0";
+            main.showFight.selectedIndex=0;
+            list.touchable=false;
+            Frames();
+            Verify(stage.DrawListeners==1,"one pre-draw hook while viewing a profile");
+            stage.Draw();
+            Verify(!Visible() && Actions()==null,"no stale controls before the first history result");
+            // The network callback finishes after OnUpdate. The game changes
+            // the controller first, then renders the number and hides buttons.
+            main.showFight.selectedIndex=1;
+            list.touchable=true;
+            view.txt_ReplayId.text="451";view.alpha=0;view.txt_ReplayId.alpha=0;HideButtons();
+            stage.Draw();
+            var bookmark=Actions();
+            Verify(Visible() && bookmark!=null && !bookmark.touchable && bookmark.displayedAlpha==0,
+                   "bind controls while the card is still transparent");
+            DispatchClick(save);view.alpha=.5f;stage.Draw();
+            Verify(Visible() && save.displayedAlpha==.5f && !bookmark.touchable && profile.downloads==downloads,
+                   "native controls fade with the card before its title");
+            view.alpha=view.txt_ReplayId.alpha=1;stage.Draw();
+            Verify(Visible() && bookmark!=null && bookmark.touchable && !play.grayed &&
+                   play.displayObject.onClick.capture!=null && save.displayObject.onClick.capture!=null &&
+                   copy.displayObject.onClick.capture!=null,"all three native actions in the first rendered frame");
+            int reads=r.cacheChecks;
+            for(int n=0;n<90;n++){c.OnUpdate();stage.Draw();}
+            Verify(r.cacheChecks==reads && Actions()==bookmark && stage.DrawListeners==1,
+                   "stable frames do not re-read files or duplicate controls");
+            foreach(int delay in new[]{0,1,3,18}){
+                DispatchClick(save);list.touchable=false;HideButtons();stage.Draw();
+                Verify(Visible() && !bookmark.touchable && Editor()==null,"visible but blocked on selection");
+                for(int n=0;n<delay;n++){
+                    DispatchClick(play);DispatchClick(copy);DispatchClick(save);c.OnUpdate();stage.Draw();
+                    Verify(Visible() && !bookmark.touchable && Actions()==bookmark,"no gap during pending response");
+                }
+                bool legacy=delay==0 || delay==3;
+                view.txt_ReplayId.text=legacy?"452":"453";
+                list.touchable=true;HideButtons();stage.Draw();
+                Verify(Visible() && bookmark.touchable && Actions()==bookmark && play.grayed==legacy &&
+                       (play.background.displayObject.filter!=null)==legacy && !play.displayObject.grayed,
+                       "new selection has correct native controls before the next mod update");
+                c.OnUpdate();
+                Verify(profile.downloads==downloads && r.requests==requests && UnityEngine.GUIUtility.writes==writes &&
+                       Editor()==null,"late refresh never executes stale actions");
+            }
+            copy.visible=false;stage.Draw();
+            Verify(Visible(),"recover a separately hidden native copy icon");
+            DispatchClick(copy);stage.Draw();
+            Verify(UnityEngine.GUIUtility.writes==writes,"rendering cannot dispatch a click");
+            main.showFight.selectedIndex=0;stage.Draw();c.OnUpdate();
+            Verify(!Visible() && bookmark.isDisposed && Actions()==null && UnityEngine.GUIUtility.writes==writes,
+                   "close before drawing clears a queued click");
+            profile.HideImmediately();Frames();
+            Verify(stage.DrawListeners==0,"pre-draw listener removed in lobby");
+            profile.Show();Frames();
+            Verify(stage.DrawListeners==1,"pre-draw listener restored once");
+            profile.Career.isShowFight=false;
+            main.showFight.selectedIndex=1;HideButtons();stage.Draw();
+            Verify(!Visible() && play.displayObject.onClick.capture==null,"do not reveal controls for private history");
+            main.showFight.selectedIndex=0;profile.Career.isShowFight=true;Frames();
+            r.cached=cached;
         }
         static void HistorySwitchCases() {
             var ui=(UI.UIAccountInfoWindow)profile.contentPane;
@@ -1247,6 +1416,35 @@ namespace ReplayByCodeMod.Tests {
             main.showFight.selectedIndex=1;detail.btn_ReplayPlay.visible=true;
             id.text="431";c.OnUpdate();
             var row=Actions();var save=Find(row,"SaveReplayCode");
+            var face=Find(save,"BookmarkFace");
+            var icon=(GGraph)Find(save,"BookmarkSymbol");
+            var bg=(GGraph)face.children[0];
+            var edge=(GGraph)save.children[0];
+            bool AddMark()=>icon.polygon.Count==12 && bg.color.g>bg.color.b && bg.color.b>bg.color.r;
+            bool CheckMark()=>icon.polygon.Count==6 && bg.color.r>bg.color.g && bg.color.g>bg.color.b;
+            Verify(save.tooltips=="收藏对局码" && AddMark() && bg.color.a==1 && icon.color.g<bg.color.g &&
+                   edge.color.g<bg.color.g && bg.width==24 && edge.y+edge.height-face.y==40,
+                   "narrow mint ribbon with contrasting plus and folded lower edge");
+            Verify(save.width==44 && save.height==52 && face.numChildren==2 && bg.polygon!=null &&
+                   edge.polygon==bg.polygon && edge.x==face.x && edge.y-face.y==5 &&
+                   bg.polygon[9].y<bg.polygon[8].y && bg.polygon[9].y<bg.polygon[10].y,
+                   "two V-shaped layers without a square backplate, original tap area");
+            float right=row.x-detail.x+face.x+face.width;
+            Verify(right<=32 && edge.x+edge.width==face.x+face.width && icon.x+icon.width<=face.width &&
+                   Hit(row,43,26)==save,"leave space before the first digit, keep the outer margin tappable");
+            Frames(60);
+            Verify(icon.polygonDraws==1 && bg.polygonDraws==1 && edge.polygonDraws==1,"no per-frame redraw of the bookmark");
+            float up=face.y,mint=bg.color.r;
+            save.onRollOver.action();Verify(bg.color.r>mint,"hover highlight");
+            var press=new EventContext();
+            save.onTouchBegin.listener(press);
+            Verify(press.captured && face.y==edge.y && Hit(row,4,4)==save,"press moves artwork but not touch target");
+            save.onRollOut.action();save.onTouchEnd.action();c.OnUpdate();
+            Verify(face.y==up && bg.color.r==mint && Editor()==null,"dragging off releases without saving");
+            save.onTouchBegin.listener(press);id.text="432";c.OnUpdate();
+            save.onTouchEnd.action();DispatchClick(save);c.OnUpdate();
+            Verify(Editor()==null && face.y==up,"press and release on different records cannot edit");
+            id.text="431";c.OnUpdate();
             float x=row.x,y=row.y;
             // Local replay switches are synchronous. Online history leaves
             // the previous card on screen until its request completes.
@@ -1265,12 +1463,49 @@ namespace ReplayByCodeMod.Tests {
                 Verify(Editor()==null && Actions()==row && row.touchable && Find(row,"SaveReplayCode")==save,
                        "restore input immediately and discard stale save "+wait);
             }
-            save.onClick.action();c.OnUpdate();
-            Verify(Editor()!=null && Form().children.Exists(o=>o is GTextField label && label.text=="对局码   00548"),
-                   "note uses exact new record after switches");
-            Click("CodeOnly");
-            Verify(Bookmarks.Open().Find("00548")>=0 && Bookmarks.Open().Find("431")==-1,"only new code saved");
-            ClickCancel();TestFiles.Contents=previous;
+            Verify(TestFiles.Contents==previous,"queued clicks never save a stale selection");
+            var tips=UI.UIManager.inst.systemTips=new UI.SystemTipsWindow{sortingOrder=12000};
+            var priorInput=GTextInput.last;
+            int nativeDownloads=profile.downloads,web=UnityEngine.Networking.UnityWebRequest.sent.Count;
+            TestFiles.Contents="v1\ntruncated";
+            DispatchClick(save);c.OnUpdate();
+            Verify(TestFiles.Contents=="v1\ntruncated" && Editor()==null && AddMark() &&
+                   tips.lastTip.Contains("读取失败"),"no overwrite or false success with a damaged list");
+            TestFiles.Contents=previous;
+            TestFiles.Fail=true;DispatchClick(save);c.OnUpdate();TestFiles.Fail=false;
+            Verify(TestFiles.Contents==previous && Editor()==null && AddMark() && tips.lastTip.Contains("收藏失败"),
+                   "write failure leaves green bookmark and shows a brief warning");
+            DispatchClick(save);c.OnUpdate();
+            var added=Bookmarks.Open();
+            Verify(added.Count==1 && added.Code(0)=="00548" && added.Note(0)=="回放1" &&
+                   Editor()==null && GTextInput.last==priorInput && !LocalReplays.Archived("00548"),
+                   "one tap adds the exact current code with an automatic name, no input or file");
+            Verify(tips.lastTip=="对局码已收藏到回放面板的列表中" && tips.secondsShown==1.5f &&
+                   tips.messageVisible && !tips.modal,"localized native bookmark success notice");
+            Verify(save.tooltips=="取消收藏" && CheckMark() && edge.color.g<bg.color.g && icon.color.g<bg.color.g &&
+                   row.x-detail.x+face.x+face.width==right,"gold ribbon keeps the same narrow footprint");
+            id.text="548";c.OnUpdate();
+            Verify(Actions()==row && AddMark(),"bookmark status respects leading zeroes");
+            id.text="00548";c.OnUpdate();
+            Verify(CheckMark() && save.tooltips=="取消收藏","status follows selection in both directions");
+            TestFiles.Fail=true;DispatchClick(save);c.OnUpdate();TestFiles.Fail=false;
+            Verify(Bookmarks.Open().Find("00548")==0 && CheckMark() && tips.lastTip.Contains("取消收藏失败"),
+                   "failed removal keeps the original bookmark");
+            var paths=LocalReplays.SummaryPaths("00548");
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(paths[0]));
+            System.IO.File.WriteAllBytes(paths[0],new byte[]{7});
+            LocalReplays.WriteNew("00548",new byte[]{6});
+            DispatchClick(save);c.OnUpdate();
+            Verify(AddMark() && save.tooltips=="收藏对局码" && Bookmarks.Open().Count==0 &&
+                   tips.lastTip=="已取消收藏" && tips.secondsShown==1.5f && Editor()==null &&
+                   GTextInput.last==priorInput && r.requests==before && profile.downloads==nativeDownloads &&
+                   UnityEngine.Networking.UnityWebRequest.sent.Count==web,"one more tap removes just the entry with a brief notice");
+            Verify(System.IO.File.ReadAllBytes(paths[0])[0]==7 && System.IO.File.ReadAllBytes(paths[1])[0]==6,
+                   "unbookmark keeps both native replay and backup");
+            System.IO.File.Delete(paths[0]);System.IO.File.Delete(paths[1]);
+            System.IO.Directory.Delete(System.IO.Path.GetDirectoryName(paths[0]));
+            tips.HideImmediately();UI.UIManager.inst.systemTips=null;
+            TestFiles.Contents=previous;
 
             main.list_FightData.touchable=false;c.OnUpdate();
             main.list_FightData.touchable=true;c.OnUpdate();
@@ -1280,18 +1515,23 @@ namespace ReplayByCodeMod.Tests {
             Verify(Actions()==null && row.isDisposed,"closing a busy card immediately removes the row");
             main.showFight.selectedIndex=1;c.OnUpdate();
             Verify(Actions()==null,"never construct a row from a locked list");
-            main.list_FightData.touchable=true;detail.btn_ReplayPlay.visible=false;c.OnUpdate();
+            main.list_FightData.touchable=true;PublicHistory(id.text);c.OnUpdate();
             var friend=Actions();
-            foreach(var action in new[]{"CopyReplayCode","SaveReplayCode","WatchReplayCode"}){
-                Find(friend,action).onClick.action();main.list_FightData.touchable=false;c.OnUpdate();
+            int downloads=profile.downloads;
+            foreach(var action in new[]{detail.btn_CopyReplayId,friend.children[0],detail.btn_ReplayPlay,detail.btn_ReplaySave}){
+                DispatchClick(action);main.list_FightData.touchable=false;c.OnUpdate();
                 Verify(Actions()==friend && !friend.touchable && Editor()==null &&
-                       UnityEngine.GUIUtility.writes==writes && r.requests==before,"cancel pending "+action);
+                       UnityEngine.GUIUtility.writes==writes && r.requests==before && profile.downloads==downloads,"cancel pending "+action);
                 main.list_FightData.touchable=true;c.OnUpdate();
                 Verify(Actions()==friend && friend.touchable && Editor()==null,"resume without stale "+action);
             }
             main.list_FightData.touchable=false;c.OnUpdate();
             profile.contentPane=new UI.UIAccountInfoWindow();c.OnUpdate();
             Verify(Actions()==null && friend.isDisposed && Launcher()!=null,"never keep the row across profiles");
+            Verify(!detail.btn_ReplayPlay.visible && !detail.btn_ReplaySave.visible && !detail.btn_CopyReplayId.visible &&
+                   detail.btn_ReplayPlay.displayObject.onClick.capture==null &&
+                   detail.btn_CopyReplayId.displayObject.onClick.capture==null &&
+                   detail.btn_ReplaySave.displayObject.onClick.capture==null,"detach guest controls on content replacement");
         }
         static void RecordCases() {
             var g=GameLogicManager.inst;
@@ -1310,46 +1550,105 @@ namespace ReplayByCodeMod.Tests {
             id.text="1#2";Frames();Verify(Actions()==null,"no malformed code");
             id.text=idA;detail.btn_ReplayPlay.visible=true;Frames();
             Verify(Actions()!=null && Actions().children.Count==1 && Actions().children[0].name=="SaveReplayCode","only local save on native panel");
-            Verify(Actions().y>=detail.y+detail.btn_ReplayPlay.y+detail.btn_ReplayPlay.height && detail.btn_ReplayPlay.visible,"no overlap or change to native actions");
+            var ribbon=Actions();var target=ribbon.children[0];
+            Verify(ribbon.y>=detail.y && ribbon.y+ribbon.height<=detail.y+id.height &&
+                   ribbon.x>=detail.x && ribbon.x+ribbon.width<=detail.x+53 &&
+                   ribbon.width>=44 && ribbon.height>=44 && target.children.Count==2 &&
+                   !target.children[0].touchable && !Find(target,"BookmarkFace").touchable &&
+                   id.text==idA && id.x==0 && id.width==312 && detail.btn_ReplayPlay.visible,
+                   "compact tappable ribbon in the header keeps the original number and play button");
+            detail.SetScale(.75f,.75f);c.OnUpdate();
+            Verify(ribbon.scaleX==.75f && ribbon.scaleY==.75f &&
+                   Hit(ui,detail.x+5*.75f,detail.y+10*.75f)==target &&
+                   Hit(ui,detail.x+45*.75f,detail.y+54*.75f)==target &&
+                   Hit(ui,detail.x+47*.75f,detail.y+33*.75f)!=target,"scaled header, left and right tap margins");
+            detail.SetScale(1,1);c.OnUpdate();
             var tips=NativeCopyCases(detail);
-            Actions().children[0].onClick.action();Frames();Verify(Editor()!=null && Named("CommitNote")!=null,"save own code");
-            ClickCancel();Frames();Verify(Editor()==null && TestFiles.Contents==null,"cancel from card returns to profile");
-            detail.btn_ReplayPlay.visible=false;Frames();
-            var bar=Actions(); Verify(bar!=null && bar.children.Count==3 && bar.parent==profile.contentPane,"three profile actions");
-            Verify(bar.y>detail.y+detail.txt_Time.y+detail.txt_Time.height && bar.x>=0 && bar.x+bar.width<=profile.width,"below time, no overlap");
-            var copy=bar.children[0];var watch=bar.children[2];
-            Verify(copy.name=="CopyReplayCode" && watch.name=="WatchReplayCode","action order");
+            main.dataType.selectedIndex=2;c.OnUpdate();
+            int bookmarkRequests=r.requests, priorDownloads=profile.downloads;
+            DispatchClick(Hit(ui,detail.x+28,detail.y+33));Frames();
+            Verify(Editor()==null && Bookmarks.Open().Code(0)==idA && r.requests==bookmarkRequests,
+                   "one tap in the native replay tab adds the code without a panel");
+            DispatchClick(Hit(ui,detail.x+28,detail.y+33));Frames();
+            Verify(Editor()==null && Bookmarks.Open().Count==0 && r.requests==bookmarkRequests &&
+                   profile.downloads==priorDownloads,"one tap in the native replay tab removes without downloading");
+            string emptyList=TestFiles.Contents;
+            var copy=detail.btn_CopyReplayId;var watch=detail.btn_ReplayPlay;var download=detail.btn_ReplaySave;
+            UI.UIManager.inst.systemTips=tips;
+            int stale=0;
+            copy.onClick.Set(()=>stale++);watch.onClick.Set(()=>stale++);download.onClick.Set(()=>stale++);
+            PublicHistory(idB,idA);r.cached=false;Frames();
+            var bar=Actions();
+            Verify(bar!=null && bar.children.Count==1 && bar.parent==profile.contentPane &&
+                   Find(bar,"BookmarkFace")!=null && Find(ui,"CopyReplayCode")==null && Find(ui,"WatchReplayCode")==null,
+                   "same bookmark on public history with no custom action row");
+            Verify(copy.visible && watch.visible && download.visible && download.type.selectedIndex==0 &&
+                   Hit(ui,detail.x+348,detail.y+33)==copy &&
+                   Hit(ui,detail.x+80,detail.y+608)==download && Hit(ui,detail.x+260,detail.y+608)==watch,
+                   "native copy, save and play receive taps at their original positions");
             int baseline=r.requests;
-            Verify(bar.children[1].name=="SaveReplayCode","profile save");
-            bar.children[1].onClick.action();id.text=idB;Frames();
-            Verify(Editor()==null && TestFiles.Contents==null,"never save stale card");
-            id.text=idA;Frames();bar=Actions();copy=bar.children[0];
-            bar.children[1].onClick.action();Frames();
-            Verify(GTextInput.last.focused && GTextInput.last.maxLength==40,"card opens remark field");
+            int saves=profile.downloads;
+            DispatchClick(download);id.text=idB;Frames();
+            Verify(profile.downloads==saves,"no stale native download after switching records");
+            id.text=idA;Frames();
+            DispatchClick(download);DispatchClick(download);c.OnUpdate();
+            Verify(profile.saving==profile.Career.Records[1] && profile.downloads==saves+1 &&
+                   !main.list_FightData.touchable && detail.btn_ReplaySaving.visible &&
+                   TestFiles.Contents==emptyList && Editor()==null,"one native save by exact ID, without a bookmark");
+            DispatchClick(watch);c.OnUpdate();DispatchClick(download);c.OnUpdate();
+            Verify(profile.downloads==saves+1 && r.requests==baseline && Editor()==null,"native save locks actions");
+            profile.CompleteSave(false);c.OnUpdate();
+            Verify(download.type.selectedIndex==0 && bar.touchable,"failed save can retry");
+            DispatchClick(download);c.OnUpdate();profile.CompleteSave(true);Stage.inst.Draw();
+            Verify(download.visible && download.type.selectedIndex==3 && watch.visible && copy.visible,
+                   "native save completion refreshes all three controls in the same draw");
+            c.OnUpdate();
+            Verify(download.visible && download.type.selectedIndex==3 && watch.visible && copy.visible &&
+                   profile.downloads==saves+2 && TestFiles.Contents==emptyList,"native refresh restores controls as saved");
+            DispatchClick(download);c.OnUpdate();Verify(profile.downloads==saves+2 && stale==0,"never delete or re-download");
+            r.cached=false;
+            var oldRecord=profile.Career.Records[0];oldRecord.Version="3.3.0-1.0.0";
+            id.text=idB;Frames();
+            Verify(watch.grayed && !watch.displayObject.grayed && download.grayed && watch.background.displayObject.filter!=null,
+                   "legacy friend uses purple native play and original save restriction");
+            DispatchClick(download);c.OnUpdate();
+            Verify(profile.downloads==saves+2 && stale==0,"native save skips old versions");
+            oldRecord.Version="3.3.0-2.0.0";id.text=idA;Frames();
+            Verify(!watch.grayed && !download.grayed && watch.background.displayObject.filter==null,
+                   "current record restores native colors");
+            Verify(bar.children[0].name=="SaveReplayCode","profile bookmark");
+            bar.children[0].onClick.action();id.text=idB;Frames();
+            Verify(Editor()==null && TestFiles.Contents==emptyList,"never save stale card");
+            id.text=idA;Frames();bar=Actions();
+            bar.children[0].onClick.action();Frames();
+            Verify(Editor()==null && Bookmarks.Open().Code(0)==idA && tips.lastTip=="对局码已收藏到回放面板的列表中" &&
+                   profile.downloads==saves+2 && r.requests==baseline,"public history uses one-tap local bookmark");
+            GuiR();Click("SavedEdit0");
+            Verify(GTextInput.last.focused && GTextInput.last.maxLength==40 && GTextInput.last.text=="回放1",
+                   "edit the automatic name from the list only");
             GTextInput.last.text="  侦探翻盘  ";Click("CodeOnly");Frames();
             Verify(Named("SavedWatch0")!=null && Named("SavedWatch1")==null && r.requests==baseline,"save sends no replay request");
             Verify(((GTextField)Named("SavedWatch0").children[1]).text=="侦探翻盘" && ((GTextField)Named("SavedWatch0").children[2]).text==idA,"note and exact id in list");
             ClickCancel();Frames();
-            copy.onClick.action();Frames();
+            DispatchClick(copy);Frames();
             Verify(UnityEngine.GUIUtility.writes==1 && UnityEngine.GUIUtility.value==idA && r.requests==baseline && Editor()==null,"copy exact; no load");
-            Verify(((GTextField)copy.children[1]).text=="已复制","copy feedback");
-            System.Threading.Thread.Sleep(1650);Frames();Verify(((GTextField)copy.children[1]).text=="复制对局码","clear feedback in real time");
-            copy.onClick.action();id.text=idB;Frames();Verify(UnityEngine.GUIUtility.writes==1,"cancel stale copy");
-            Actions().children[0].onClick.action();Frames();
+            Verify(tips.lastTip=="对局码已复制" && stale==0,"game's localized copy tip");
+            DispatchClick(copy);id.text=idB;Frames();Verify(UnityEngine.GUIUtility.writes==1,"cancel stale copy");
+            DispatchClick(copy);Frames();
             Verify(UnityEngine.GUIUtility.value==idB && UnityEngine.GUIUtility.writes==2,"new visible code including leading zeros");
             var waiting=Actions();
-            waiting.children[2].onClick.action();main.list_FightData.touchable=false;Frames();
+            DispatchClick(watch);main.list_FightData.touchable=false;Frames();
             Verify(Actions()==waiting && !waiting.touchable && r.requests==baseline,"no stale watch during selection");
             main.list_FightData.touchable=true;Frames();
             Verify(Actions()==waiting && waiting.touchable && r.requests==baseline,"no delayed watch after selection");
-            Actions().children[2].onClick.action();id.text=idA;Frames();Verify(r.requests==baseline,"no stale watch after ID switch");
+            DispatchClick(watch);id.text=idA;Frames();Verify(r.requests==baseline,"no stale watch after ID switch");
             var overlay=new UI.BaseWindow{modal=true,sortingOrder=8000};
-            Actions().children[0].onClick.action();overlay.Show();Frames();Verify(UnityEngine.GUIUtility.writes==2,"ignore a covered click");
+            DispatchClick(copy);overlay.Show();Frames();Verify(UnityEngine.GUIUtility.writes==2,"ignore a covered click");
             overlay.HideImmediately();Frames();
-            UnityEngine.GUIUtility.broken=true;Actions().children[0].onClick.action();Frames();
+            UnityEngine.GUIUtility.broken=true;DispatchClick(copy);Frames();
             Verify(Editor()!=null && GTextInput.last.text==idA && r.requests==baseline,"manual fallback when clipboard fails");
             UnityEngine.GUIUtility.broken=false;ClickCancel();Frames();
-            g.room.IsInRoom=true;Actions().children[2].onClick.action();Frames();
+            g.room.IsInRoom=true;DispatchClick(watch);Frames();
             Verify(r.requests==baseline && Editor()!=null,"watch retains room guard");g.room.IsInRoom=false;ClickCancel();Frames();
             var match=g.match.matchData;
             match.TeamId=17;match.TeamPlayers.Add(new GameLogic.RoomPlayer());
@@ -1357,8 +1656,7 @@ namespace ReplayByCodeMod.Tests {
             match.Dispose();
             int before=r.shows;
             r.cached=false;
-            watch=Actions().children[2];
-            watch.onClick.action();watch.onClick.action();c.OnUpdate();
+            DispatchClick(watch);DispatchClick(watch);c.OnUpdate();
             Verify(r.requests==baseline+1 && r.last==idA && !r.save && !GTextInput.last.editable && UnityEngine.GUIUtility.writes==2,"direct watch once, no copy or second confirmation");
             Verify(Form().children.Exists(item=>item is GTextField label && label.text=="正在向游戏请求回放…"),
                 "direct watch shows request status after leaving a team");
@@ -1366,10 +1664,10 @@ namespace ReplayByCodeMod.Tests {
             ClickCancel();Frames();
             ReplayLoader.finish.ReplayId=idA;
             ReplayLoader.finish.Version="3.3.0-1.0.0";
-            Actions().children[2].onClick.action();Frames();r.fetch.status.IsCompleted=true;c.OnUpdate();
+            DispatchClick(watch);Frames();r.fetch.status.IsCompleted=true;c.OnUpdate();
             Verify(r.shows==before && Named("TryLegacy")!=null,"old direct path asks");Click("CancelLegacy");ClickCancel();Frames();
             ReplayLoader.finish.Version="3.3.0-2.0.0";
-            r.cached=false;Actions().children[2].onClick.action();Frames();r.fetch.status.IsCompleted=true;c.OnUpdate();
+            r.cached=false;DispatchClick(watch);Frames();r.fetch.status.IsCompleted=true;c.OnUpdate();
             Verify(r.shows==before+1 && !r.save && r.last==idA,"native direct handoff for selected code");
             Verify(match.MatchStatus==party.model.MatchTeamInfo.Types.State.Waiting,
                 "replay entry leaves native status untouched");
@@ -1385,7 +1683,7 @@ namespace ReplayByCodeMod.Tests {
                 session.CurrentPackage=null;session.CurrentPlayer=null;
                 session.State=state;session.IsReplay=state!=ReplayState.None;
                 int priorRequests=r.requests,priorShows=r.shows;
-                Actions().children[2].onClick.action();c.OnUpdate();
+                DispatchClick(watch);c.OnUpdate();
                 Verify(r.requests==priorRequests+1 && !GTextInput.last.editable && r.last==idA &&
                     Form().children.Exists(item=>item is GTextField label && label.text=="正在向游戏请求回放…"),
                     "one click after replay-only return "+state);
@@ -1396,8 +1694,26 @@ namespace ReplayByCodeMod.Tests {
                 profile.Show();Frames();
             }
             session.State=ReplayState.None;session.IsReplay=false;session.CurrentPackage=null;
+            int own=0;
+            DispatchClick(copy);
+            main.dataType.selectedIndex=2;
+            download.type.selectedIndex=2;
+            download.onClick.Set(()=>own++);
+            c.OnUpdate();
+            Verify(copy.visible && watch.visible && download.visible && download.type.selectedIndex==2 &&
+                   copy.displayObject.onClick.capture==null && watch.displayObject.onClick.capture==null &&
+                   download.displayObject.onClick.capture==null && UnityEngine.GUIUtility.writes==2,
+                   "a switch to the local replay tab keeps native Delete and cancels the previous click");
+            DispatchClick(download);Verify(own==1,"only the game's local handler runs after rebinding");
+            download.onClick.Set(()=>stale++);
+            PublicHistory(idA);c.OnUpdate();
+            Verify(watch.visible && download.visible && download.type.selectedIndex!=2,"reopening public history cannot expose Delete");
             main.showFight.selectedIndex=0;Frames();Verify(Actions()==null,"hide on card close");
             Verify(Top()==tips && tips.touchable && tips.isShowing,"watch and save leave native notifications intact");
+            Verify(stale==0 && !copy.visible && !watch.visible && !download.visible,"no inherited action on a guest profile");
+            DispatchClick(copy);DispatchClick(watch);DispatchClick(download);
+            Verify(stale==3,"restore inherited native handlers on close");
+            UI.UIManager.inst.systemTips=null;
             tips.HideImmediately();
             ReplayLoader.finish=new Finish();
         }
@@ -1663,12 +1979,14 @@ namespace ReplayByCodeMod.Tests {
             Verify(native.txt_Play==title && title.textFormat==style && title.text=="播放" && title.stroke==0.12f &&
                 title.displayObject.filter==null && display.filter==null,"original text, stroke and renderer untouched");
             Verify(Actions()==bar && bar.children.Count==1 && bar.children[0]==save &&
-                ((GTextField)save.children[1]).text=="保存对局码到列表","only existing save action below");
+                Find(save,"BookmarkFace")!=null && bar.y+bar.height<detail.y+native.y,
+                "legacy replay keeps the same bookmark without another row");
             DispatchClick(Hit(detail,100,native.y+30));
             Verify(deletes==1 && Hit(detail,native.x+2,native.y+30)==native &&
                 Hit(detail,native.x+native.width-2,native.y+30)==native,"clicks hit native buttons even at edges");
             profile.SetSize(1920,888);c.OnUpdate();
-            Verify(Actions()==bar && bar.y+bar.height<=profile.height,"short screens keep a single save row");
+            Verify(Actions()==bar && bar.y>=detail.y && bar.y+bar.height<=detail.y+detail.txt_ReplayId.height,
+                "short screens keep the bookmark in the header");
             profile.SetSize(1920,1080);
             DispatchClick(native);native.grayed=false;c.OnUpdate();
             Verify(Editor()==null && r.requests==before && !native.isDisposed && !display.touchable &&
@@ -1877,7 +2195,8 @@ namespace ReplayByCodeMod.Tests {
             var main=((UI.UIAccountInfoWindow)profile.contentPane).com_Main;
             main.showFight.selectedIndex=1;main.com_Fight.txt_ReplayId.text="891";Frames();
             Find(Actions(),"SaveReplayCode").onClick.action();
-            c.OnSceneUnloaded(default);Verify(Actions()==null && Launcher()==null,"clear pending action and launcher");
+            c.OnSceneUnloaded(default);Verify(Actions()==null && Launcher()==null && Stage.inst.DrawListeners==0,
+                "clear pending action, launcher and pre-draw listener");
             c.OnSceneLoaded(default,default);Frames();
             Verify(Editor()==null && Actions()!=null,"old card click cannot cross scenes");
             main.showFight.selectedIndex=0;Frames();
@@ -2027,7 +2346,8 @@ namespace ReplayByCodeMod.Tests {
             GuiR();Verify(Editor()!=null && Editor().onStage,"native key independent of SDK");
             ClickCancel();
             var old=Stage.inst;Stage.inst=new Stage(); Frames(121);
-            Verify(old.onKeyDown.handler==null && Stage.inst.onKeyDown.handler!=null,"listener rebind");
+            Verify(old.onKeyDown.handler==null && Stage.inst.onKeyDown.handler!=null &&
+                   old.DrawListeners==0 && Stage.inst.DrawListeners==1,"listener rebind");
             GuiR();Verify(Editor()!=null && Editor().onStage,"native key still works");
             var leaving=Editor();
             Enter();other.Show();r.fetch.status.IsCompleted=true;c.OnUpdate();
@@ -2037,18 +2357,23 @@ namespace ReplayByCodeMod.Tests {
             RecordMapCases();
             RecordUidCases();
             ProfileTimingCases();
+            GuestDrawCases();
             HistorySwitchCases();
             RecordCases();
+            OtherReplayCases();
             SavedCases();
             ArchiveAndLegacyCases();
             ReleaseCases();
             EntryCases();
+            EntryMapCases();
+            SavedMapCases();
             BackdropCases();
             LegacyPlayCases();
             ReplayHandsCases();
             LifecycleAndMigrationCases();
             GuiR();
             c.OnUnload();Verify(leaving.isDisposed && Top()==profile && ModChildren()==0 && profile.children.Count==1 && Stage.inst.onKeyDown.handler==null,"cleanup");
+            Verify(Stage.inst.DrawListeners==0,"detach pre-draw hook on unload");
             Verify(CesiumLoader.SDK.Gameplay.GameEvents.Subscribers==0,"remove map listener on unload");
             return checks;
         }

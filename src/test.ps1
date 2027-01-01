@@ -47,11 +47,32 @@ Confirm-ReplayTest ($settings.OnlineRecordMap -eq $true) 'official replay openin
 $mapSource = $type.GetNestedType('MapSource',[Reflection.BindingFlags]'NonPublic')
 $snapshot = $mapSource.GetField('Snapshot',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
 Confirm-ReplayTest ($snapshot -and $snapshot.DeclaringType.FullName -ceq 'GameLogic.BattleShortRecord' -and $snapshot.FieldType.FullName -ceq 'party.protocol.ReplaySnapshotS2C') 'native replay snapshot available'
+$finishField=$mapSource.GetField('Finish',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
+Confirm-ReplayTest ($finishField -and $finishField.DeclaringType -eq $snapshot.DeclaringType -and
+    $finishField.FieldType.FullName -ceq 'party.protocol.GameFinishS2C') 'native local settlement available'
+$saveFile=$type.GetField('SaveReplayFile',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
+Confirm-ReplayTest ($saveFile -and $saveFile.DeclaringType.FullName -ceq 'UI.AccountInfoWindow' -and
+    $saveFile.ReturnType -eq [void] -and $saveFile.GetParameters()[0].ParameterType -eq $snapshot.DeclaringType) 'original replay save handler'
+$spectator=$type.GetMethod('OtherReplayResult',[Reflection.BindingFlags]'NonPublic,Static')
 $rankSource=$type.GetNestedType('RankSource',[Reflection.BindingFlags]'NonPublic')
 $rankRows=$rankSource.GetField('Rows',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
 Confirm-ReplayTest ($rankRows -and $rankRows.DeclaringType.FullName -ceq 'UI.AccountInfoWindow' -and
     $rankRows.FieldType.GetGenericTypeDefinition() -eq [System.Collections.Generic.List`1] -and
     $rankRows.FieldType.GetGenericArguments()[0] -eq $asm.GetType('GameLogic.RecordRank',$true)) 'native ordered player records'
+# The native row remembers the name from construction even when the source changes later.
+$displayRank=$type.GetMethod('CanDisplayRank',[Reflection.BindingFlags]'NonPublic,Static')
+$rankPlayer=[party.model.PlayerFightData]::new()
+$rankPlayer.PlayerId=100001
+$rankPlayer.Name='原来的名字'
+$rankRecord=[GameLogic.RecordRank]::new($rankPlayer,'隐藏的玩家')
+$rankPlayer.Name='更改后的名字'
+Confirm-ReplayTest ($rankRecord.nick -ceq '原来的名字' -and
+    $displayRank.Invoke($null,@($rankRecord,$rankRecord.nick))) 'native snapshot keeps the same UID after rename'
+Confirm-ReplayTest ($displayRank.Invoke($null,@($rankRecord,'[color=#99ccff]原来的名字[/color]'))) 'late nickname markup'
+Confirm-ReplayTest (!$displayRank.Invoke($null,@($rankRecord,'隐藏的玩家'))) 'localised native cover name'
+Confirm-ReplayTest (!$displayRank.Invoke($null,@($rankRecord,' '))) 'blank player label'
+$rankPlayer.PlayerId=100000
+Confirm-ReplayTest (!$displayRank.Invoke($null,@($rankRecord,$rankRecord.nick))) 'renaming does not turn a bot into a real player'
 $career=$rankSource.GetField('Career',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
 Confirm-ReplayTest ($career -and $career.DeclaringType.FullName -ceq 'UI.AccountInfoWindow' -and
     $career.FieldType -eq $asm.GetType('GameLogic.PlayerCareer',$true)) 'native player profile refresh'
@@ -108,6 +129,7 @@ try {
         $owner = $md.GetTypeReference([Reflection.Metadata.TypeReferenceHandle]$ref.Parent)
         $md.GetString($owner.Name) + '.' + $md.GetString($ref.Name)
     }
+    Confirm-ReplayTest ($calls -ccontains 'Stage.add_beforeUpdate' -and $calls -ccontains 'Stage.remove_beforeUpdate') 'attach and release profile pre-draw event'
     Confirm-ReplayTest (!($calls -match '^PlayerPrefs\.(?!GetString$)')) 'legacy preference is read-only'
     Confirm-ReplayTest ($calls -ccontains 'File.WriteAllBytes' -and $calls -ccontains 'File.Move') 'temporary replay writes'
     Confirm-ReplayTest ($calls -ccontains 'SdkManifest.ExportSidecar' -and $calls -ccontains 'FairyGuiHelper.IsAnyTextInputFocused') 'SDK integration'
@@ -132,6 +154,7 @@ Write-Output "DLL, manifest and validation checks passed: $script:tests"
 if (!$ReplayFolder) { return }
 $mapType = $mod.GetType('ReplayByCodeMod.MapSummary',$true)
 $mapRead = $mapType.GetMethod('FromFile',[Reflection.BindingFlags]'NonPublic,Static')
+$inputRead = $mapType.GetMethod('FromInputFile',[Reflection.BindingFlags]'NonPublic,Static')
 $readOpening = $mapType.GetMethod('ReadOpening',[Reflection.BindingFlags]'NonPublic,Static')
 $isPve = $mapType.GetMethod('IsPve',[Reflection.BindingFlags]'NonPublic,Static')
 $mapFields = @('Map','Mode','Difficulty') | ForEach-Object { $mapType.GetField($_,[Reflection.BindingFlags]'NonPublic,Instance') }
@@ -174,9 +197,28 @@ foreach ($folder in Get-ChildItem -LiteralPath $ReplayFolder -Directory) {
     $profileData.ShowData.Record.Add($row)
     $map = $mapRead.Invoke($null,@([string]$code,[string]$path))
     $room = $result.Item2.Room
+    if ($room.Players.Count -gt 0) {
+        $participant = [long]$room.Players[0].Id
+        Confirm-ReplayTest ($null -eq $spectator.Invoke($null,@($participant,$code,$end,$result.Item2))) 'preserve participant summary'
+        $viewer = [long]::MaxValue
+        $caption = $spectator.Invoke($null,@($viewer,$code,$end,$result.Item2))
+        $placements = @($end.Rank.Values | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
+        if ($isPve.Invoke($null,@($end.MapType)) -and $placements.Count -eq 1 -and $end.Rank.Count -eq $room.Players.Count) {
+            $expected = if ($placements[0] -eq 1) { 'WIN' } else { 'LOSE' }
+            Confirm-ReplayTest ($caption -ceq $expected) 'spectated team result from the settlement'
+        }
+        Confirm-ReplayTest ($null -eq $spectator.Invoke($null,@($viewer,'0',$end,$result.Item2))) 'reject stale selection'
+    }
     $prefix = [byte[]]::new([Math]::Min(32768,$bytes.Length))
     [array]::Copy($bytes,$prefix,$prefix.Length)
     $opening = $readOpening.Invoke($null,@($prefix,$room.MapType))
+    $inputMap = $inputRead.Invoke($null,@([string]$code,[string]$path))
+    $inputOpening = $readOpening.Invoke($null,@($prefix,0))
+    foreach ($candidate in @($inputMap,$inputOpening)) {
+        Confirm-ReplayTest ($candidate -and $mapFields[0].GetValue($candidate) -eq $room.MapId -and
+            $mapFields[1].GetValue($candidate) -eq $room.MapType -and
+            (!$isPve.Invoke($null,@($room.MapType)) -or $mapFields[2].GetValue($candidate) -eq $room.Difficulty)) 'code-only preview matches native room'
+    }
     if ($isPve.Invoke($null,@($room.MapType))) {
         Confirm-ReplayTest ($map -and $mapFields[0].GetValue($map) -eq $room.MapId -and
             $mapFields[1].GetValue($map) -eq $room.MapType -and $mapFields[2].GetValue($map) -eq $room.Difficulty) 'summary matches native room'

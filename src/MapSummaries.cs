@@ -42,19 +42,26 @@ namespace ReplayByCodeMod
 
         internal static MapSummary Read(ReplaySnapshotS2C snapshot)
         {
-            var room = snapshot?.Room;
-            return room == null || room.MapId <= 0 || !IsPve(room.MapType) || room.Difficulty < 0
-                ? null : new MapSummary(room.MapId, room.MapType, room.Difficulty);
+            var info = ReadRoom(snapshot?.Room);
+            return info != null && IsPve(info.Mode) ? info : null;
+        }
+
+        internal static MapSummary ReadRoom(party.model.Room room)
+        {
+            if (room == null || room.MapId <= 0 || room.MapType <= 0) return null;
+            bool pve = IsPve(room.MapType);
+            if (pve && room.Difficulty < 0) return null;
+            return new MapSummary(room.MapId, room.MapType, pve ? room.Difficulty : 0);
         }
 
         // Resolve the stored IDs in the current game's language.
         internal string Caption()
         {
-            if (!IsPve(Mode)) return null;
             var map = UI.UIHelper.GetMapDataConfigure(Map);
             if (map == null) return null;
             var title = UI.UIHelper.GetLocal(map.MapName, UI.UIStringType.Map);
             if (String.IsNullOrWhiteSpace(title)) return null;
+            if (!IsPve(Mode)) return title;
             string suffix = null;
             var difficulty = UI.UIHelper.GetChoosingTimeLimitDifficultyConfigure(Difficulty);
             if (difficulty != null && difficulty.DescriptionID > 0)
@@ -64,13 +71,19 @@ namespace ReplayByCodeMod
 
         internal static MapSummary FromFile(string code, string path)
         {
+            var info = FromInputFile(code, path);
+            return info != null && IsPve(info.Mode) ? info : null;
+        }
+
+        internal static MapSummary FromInputFile(string code, string path)
+        {
             if (!File.Exists(path)) return null;
             var parsed = ReplayLoader.TryParseReplaySettlementOnly(ReplayLoader.LoadFromLocalFile(path));
             var finish = parsed.Item1;
             if (finish == null || finish.ReplayId != code) return null;
             var room = parsed.Item2?.Room;
             if (room == null || (finish.RoomId != 0 && room.Id != 0 && room.Id != finish.RoomId)) return null;
-            var summary = Read(parsed.Item2);
+            var summary = ReadRoom(room);
             return summary != null && (finish.MapType == 0 || finish.MapType == summary.Mode) ? summary : null;
         }
     }
@@ -89,6 +102,8 @@ namespace ReplayByCodeMod
         {
             internal static readonly FieldInfo Snapshot = typeof(BattleShortRecord).GetField(
                 "_lastSnapshot", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            internal static readonly FieldInfo Finish = typeof(BattleShortRecord).GetField(
+                "_gf", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         }
 
         private sealed class FinishedMatch
@@ -106,6 +121,7 @@ namespace ReplayByCodeMod
         private sealed class MapProbe
         {
             internal string Code;
+            internal bool ForInput;
             internal string[] Paths;
             internal MapSummary Result;
             internal volatile bool Done;
@@ -116,7 +132,7 @@ namespace ReplayByCodeMod
                 {
                     foreach (string path in Paths)
                     {
-                        try { Result = MapSummary.FromFile(Code, path); }
+                        try { Result = ForInput ? MapSummary.FromInputFile(Code, path) : MapSummary.FromFile(Code, path); }
                         catch (Exception) { continue; }
                         if (Result != null) break;
                     }
@@ -133,6 +149,7 @@ namespace ReplayByCodeMod
 
         private void ConfigureRecordMaps(bool show, bool online = false)
         {
+            bool changed = showRecordMap != show || onlineRecordMap != (show && online);
             showRecordMap = show;
             onlineRecordMap = show && online;
             if (!onlineRecordMap) { CancelOpeningRequests(); FlushMapHistory(); openingBackoff.Clear(); }
@@ -142,6 +159,11 @@ namespace ReplayByCodeMod
                 probe = null;
                 finished = null;
                 mapMisses.Clear();
+            }
+            if (changed && play != null && input != null && !input.isDisposed)
+            {
+                RefreshSavedMaps();
+                if (phase == Phase.Idle) EntryCodeChanged();
             }
             try
             {
@@ -226,7 +248,7 @@ namespace ReplayByCodeMod
             catch (Exception e) { MapWarning(e); }
         }
 
-        private MapSummary LookupMap(string code, BattleShortRecord record)
+        private MapSummary LookupMap(string code, BattleShortRecord record, bool forInput = false)
         {
             if (code == null) return null;
             LoadMapHistory();
@@ -238,12 +260,12 @@ namespace ReplayByCodeMod
                     info = MapSummary.Read(MapSource.Snapshot.GetValue(record) as ReplaySnapshotS2C);
                     if (info != null && info.Mode == record.MapType) CacheMap(code, info);
                 }
-                if (info == null && record != null && probe == null)
+                if (info == null && (record != null || forInput) && probe == null)
                 {
                     long expiry;
                     if (!mapMisses.TryGetValue(code, out expiry) || DateTime.UtcNow.Ticks >= expiry)
                     {
-                        try { StartMapProbe(code); }
+                        try { StartMapProbe(code, forInput); }
                         catch (Exception e)
                         {
                             mapMisses[code] = DateTime.UtcNow.AddMinutes(1).Ticks;
@@ -252,13 +274,14 @@ namespace ReplayByCodeMod
                     }
                 }
             }
-            return info != null && (record == null || info.Mode == record.MapType) ? info : null;
+            return info != null && (forInput || MapSummary.IsPve(info.Mode)) &&
+                (record == null || info.Mode == record.MapType) ? info : null;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void StartMapProbe(string code)
+        private void StartMapProbe(string code, bool forInput)
         {
-            var job = new MapProbe { Code = code, Paths = LocalReplays.SummaryPaths(code) };
+            var job = new MapProbe { Code = code, ForInput = forInput, Paths = LocalReplays.SummaryPaths(code) };
             if (ThreadPool.QueueUserWorkItem(job.Run)) probe = job;
             else mapMisses[code] = DateTime.UtcNow.AddSeconds(12).Ticks;
         }
@@ -269,6 +292,8 @@ namespace ReplayByCodeMod
         {
             LoadMapHistory();
             CacheMap(code, info);
+            // A code can identify a PVP replay. Its title is only needed in the editor.
+            if (!MapSummary.IsPve(info.Mode)) return;
             storedCodes.Remove(code);
             storedCodes.Add(code);
             if (storedCodes.Count > HistoryLimit) storedCodes.RemoveAt(0);

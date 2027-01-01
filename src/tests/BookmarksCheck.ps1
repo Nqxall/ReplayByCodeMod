@@ -71,6 +71,8 @@ namespace ReplayByCodeMod.Tests
             string legacy = "v1\n99\t\n98\t回放1\n97\t旧备注\n96\t\n.";
             TestFiles.Contents = null;
             PlayerPrefs.legacy = legacy;
+            Check(Bookmarks.Open(readOnly: true).Find("99")==0 && TestFiles.Contents==null,
+                "viewing a card does not migrate legacy bookmarks");
             list = Bookmarks.Open();
             Check(list.Note(0) == "回放3" && list.Note(1) == "回放1" &&
                 list.Note(2) == "旧备注" && list.Note(3) == "回放2", "old blank notes get names oldest first");
@@ -81,6 +83,8 @@ namespace ReplayByCodeMod.Tests
             string valid = TestFiles.Contents;
             TestFiles.Contents = null;
             System.IO.File.WriteAllText(TestFiles.Path+".previous",valid);
+            Check(Bookmarks.Open(readOnly: true).Count==5 && TestFiles.Contents==null &&
+                  System.IO.File.Exists(TestFiles.Path+".previous"),"card reads do not move recovery files");
             Check(Bookmarks.Open().Count==5 && TestFiles.Contents==valid,"recover interrupted rename");
             foreach (string damaged in new string[] { "", "v2\n.", "v1\n2\tabc\n", "v1\nx\tok\n.",
                 "v1\n2\tabc\n2\tdef\n.", "v1\n123\n.", "v1\n123\tabc\tdef\n." })

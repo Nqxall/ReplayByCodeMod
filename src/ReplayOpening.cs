@@ -11,12 +11,14 @@ namespace ReplayByCodeMod
     internal sealed partial class MapSummary
     {
         internal const int OpeningSize = 32768;
+        // A pasted ID has no history row. Learn the mode from the running room.
+        internal const int UnknownMode = 0;
 
         // Replay frames use big-endian command (2 bytes) and length (4 bytes).
         // Room setup may follow a variable number of pre-game messages.
         internal static MapSummary ReadOpening(byte[] bytes, int mode)
         {
-            if (bytes == null || bytes.Length > OpeningSize || !IsPve(mode)) return null;
+            if (bytes == null || bytes.Length > OpeningSize || (mode != UnknownMode && !IsPve(mode))) return null;
             int pos = 0;
             for (int frame = 0; frame < 64 && pos <= bytes.Length - 6; ++frame)
             {
@@ -36,8 +38,8 @@ namespace ReplayByCodeMod
                         var room = Core.Net.ByteBuf.ReadObject<RunningGameS2C>(payload)?.Room;
                         if (room != null && room.State == party.model.Room.Types.State.Running)
                         {
-                            if (room.MapId <= 0 || room.MapType != mode || room.Difficulty < 0) return null;
-                            return new MapSummary(room.MapId, mode, room.Difficulty);
+                            if (mode != UnknownMode && room.MapType != mode) return null;
+                            return ReadRoom(room);
                         }
                     }
                     catch (Exception) { return null; }
@@ -111,27 +113,30 @@ namespace ReplayByCodeMod
             openingBackoff[code] = DateTime.UtcNow.AddMinutes(2).Ticks;
             if (warnedOpening) return;
             warnedOpening = true;
-            Log.Warn("暂时无法从官方回放读取地图，保留原模式名。"
+            Log.Warn("暂时无法从官方回放读取地图。"
                 + (error == null ? "" : " " + error.GetType().Name));
         }
 
-        private void RequestOpening(string code, int mode)
+        // True while waiting for a slot or a response. A failed lookup stays
+        // in backoff so the editor never retries continuously on a bad code.
+        private bool RequestOpening(string code, int mode)
         {
-            if (!onlineRecordMap || !MapSummary.IsPve(mode) || code == null || Rules.Parse(code) != code ||
-                mapSummaries.ContainsKey(code)) return;
+            if (!onlineRecordMap || (mode != MapSummary.UnknownMode && !MapSummary.IsPve(mode)) ||
+                code == null || Rules.Parse(code) != code || mapSummaries.ContainsKey(code)) return false;
             foreach (var item in openings)
-                if (item.Code == code) { item.Seen = true; return; }
-            if (openings.Count >= 2) return;
+                if (item.Code == code) { item.Seen = true; return true; }
             long until;
-            if (openingBackoff.TryGetValue(code, out until) && DateTime.UtcNow.Ticks < until) return;
+            if (openingBackoff.TryGetValue(code, out until) && DateTime.UtcNow.Ticks < until) return false;
+            if (openings.Count >= 2) return true;
             var work = new OpeningRequest { Code = code, Mode = mode, Seen = true };
             try
             {
-                if (work.Start()) { openings.Add(work); return; }
+                if (work.Start()) { openings.Add(work); return true; }
                 OpeningFailed(code, null);
             }
             catch (Exception e) { OpeningFailed(code, e); }
             work.Close();
+            return false;
         }
 
         private void UpdateOpeningRequests()

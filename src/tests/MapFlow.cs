@@ -6,6 +6,278 @@ namespace ReplayByCodeMod.Tests {
     using CesiumLoader.SDK.Gameplay;
 
     public static partial class Flow {
+        static void EntryMapCases(){
+            var priorBookmarks=TestFiles.Contents;
+            TestFiles.Contents=null;
+            var replay=GameLogicManager.inst.replay;
+            int requests=replay.requests, shows=replay.shows;
+            var sent=UnityWebRequest.sent;
+            int n=sent.Count;
+            bool beforeOnline=c.Config.onlineMap, beforeMap=c.Config.showMap;
+            string clipboard=UnityEngine.TextEditor.sample;
+            var history=CesiumLoader.SDK.IO.Path.GetModDataPath("ReplayByCodeMod","record-maps.tsv");
+            c.Config.showMap=true;c.Config.onlineMap=true;c.OnConfigChanged();
+            var game=GameLogicManager.inst;
+            var previousRoom=game.room.curRoomInfo;
+            var oldReplay=replay.Session.IsReplay;
+            game.room.curRoomInfo=new RoomInfo{Id=99100,MapType=4,MapId=82016,Difficulty=4};
+            replay.Session.IsReplay=false;
+            GameEvents.Finish(new party.protocol.GameFinishS2C {ReplayId="77001",RoomId=99100,MapType=4});
+            c.OnUpdate();
+            game.room.curRoomInfo=previousRoom;
+            replay.Session.IsReplay=oldReplay;
+            GuiR();
+            string Hint()=>((GTextField)Named("CodeHint")).text;
+            string help=Hint();
+            void Paste(string id){
+                UnityEngine.TextEditor.sample=id;
+                Click("PasteCode");
+            }
+            void Type(string id){
+                GTextInput.last.text=id;
+                GTextInput.last.onChanged.action();
+            }
+            void Await(System.Func<bool> ready,string what){
+                for(int i=0;i<1500 && !ready();i++){c.OnUpdate();System.Threading.Thread.Sleep(1);}
+                Verify(ready(),what);
+            }
+            UnityWebRequest AwaitRequest(string id){
+                int expected=++n;
+                Await(()=>sent.Count>=expected,"preview request for "+id);
+                var req=sent[expected-1];
+                Verify(sent.Count==expected && req.url.EndsWith("/"+id) && req.range=="bytes=0-32767" &&
+                    req.redirectLimit==0 && req.timeout==6,"preview only asks for a bounded opening");
+                return req;
+            }
+
+            Paste("  77001\n");
+            Verify(Hint()=="异变图书馆 · 极限" && sent.Count==n && GTextInput.last.text=="77001",
+                "paste reuses cached settlement immediately");
+            Type("123");Type("12345");Type("12x");Frames();
+            Verify(Hint()==help && sent.Count==n,"edits clear old caption and debounce partial input");
+            var dir=Path.Combine(UnityEngine.Application.persistentDataPath,"Temp","Replay","99110");
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir,"99110"),new byte[]{78});
+            Paste("99110");
+            Await(()=>Hint()=="对战地图","read the local PVP map without a PVE difficulty");
+            Verify(sent.Count==n,"no web request for a local file");
+            File.Delete(Path.Combine(dir,"99110"));Directory.Delete(dir);
+            byte[] pve={3,235,0,0,0,4,4,0,0x40,1};
+            byte[] pvp={3,235,0,0,0,4,1,4,0x40,2};
+            Paste("99111");
+            var old=AwaitRequest("99111");
+            Paste("99111");Type("99111");Frames();
+            Verify(sent.Count==n && !old.aborted,"repeated paste and native edit share the same in-flight read");
+            Paste("00099112");
+            Verify(old.aborted && old.disposed,"switching codes cancels the pending preview");
+            old.Finish(pvp);
+            var current=AwaitRequest("00099112");
+            current.Finish(pve);Frames();
+            Verify(Hint()=="森秋幻境 · 普通" && current.disposed && !current.aborted &&
+                GTextInput.last.editable && Named("OpenReplay").touchable,"latest code wins, normal difficulty and buttons stay enabled");
+            Type("");Verify(Hint()==help && Named("EntryPrompt").visible,"empty code restores help");
+            UnityEngine.Application.isMobilePlatform=true;
+            Type(" 99113 ");Frames();
+            Verify(sent.Count==n,"native text input waits for editing to settle");
+            var keyboard=AwaitRequest("99113");
+            keyboard.Finish(pvp);Frames();
+            Verify(Hint()=="对战地图","mobile keyboard paste uses the running room mode");
+            UnityEngine.Application.isMobilePlatform=false;
+            Paste("99114");
+            var failed=AwaitRequest("99114");
+            failed.Finish(pve,200);Frames();
+            Verify(Hint().Contains("暂未查到") && Named("OpenReplay").touchable,"no full responses accepted and optional preview failure is nonblocking");
+            Paste("99114");Frames();
+            Verify(Hint().Contains("暂未查到") && sent.Count==n,"backoff on a failed lookup");
+            Paste("99115");
+            var disabled=AwaitRequest("99115");
+            c.Config.onlineMap=false;c.OnConfigChanged();
+            Verify(disabled.aborted && disabled.disposed,"online switch cancels outstanding preview");
+            Await(()=>Hint().Contains("本地没有"),"offline fallback after settings change");
+            Paste("00099112");
+            Verify(sent.Count==n && Hint()=="森秋幻境 · 普通","online preview result reused offline");
+            Verify(File.ReadAllText(history).Contains("00099112\t82017\t4\t0\n") && !File.ReadAllText(history).Contains("99113\t"),
+                "persist PVE only with original decimal ID");
+            c.Config.showMap=false;c.OnConfigChanged();Paste("77001");
+            Verify(!Hint().Contains("异变") && sent.Count==n,"map toggle disables all previews");
+            c.Config.showMap=true;c.Config.onlineMap=true;c.OnConfigChanged();
+            Paste("99116");
+            var note=AwaitRequest("99116");
+            Click("SaveInput");Type("99117");Frames();
+            Verify(note.aborted && note.disposed && Named("CodeHint")==null && sent.Count==n,
+                "switching to note editor cancels lookup and does not preview numeric notes");
+            Click("CancelNote");
+            Paste("99118");
+            var closed=AwaitRequest("99118");
+            Click("Close");Frames();
+            Verify(closed.aborted && closed.disposed && Editor()==null && replay.requests==requests &&
+                replay.shows==shows,"closing cancels preview and no code ever starts playback");
+            GuiR();Paste("99119");
+            var playing=AwaitRequest("99119");
+            Click("OpenReplay");
+            Verify(playing.aborted && playing.disposed && replay.requests==requests+1 &&
+                Hint().Contains("请求回放"),"explicit playback preempts preview immediately");
+            playing.Finish(pve);Frames();
+            Verify(Hint().Contains("请求回放"),"late preview must not overwrite playback feedback");
+            Click("Close");replay.fetch.status.IsCompleted=true;Frames();
+            c.Config.onlineMap=beforeOnline;c.Config.showMap=beforeMap;c.OnConfigChanged();
+            UnityEngine.TextEditor.sample=clipboard;
+            TestFiles.Contents=priorBookmarks;
+        }
+
+        static void SavedMapCases(){
+            string prior=TestFiles.Contents, clipboard=UnityEngine.TextEditor.sample;
+            const string longNote="一起打过的那一场特别精彩的决赛";
+            string data="v1\n66005\t"+longNote+"\n0099302\t收藏二\n99303\t第三场\n99304\t第四场\n99305\t第五场\n.";
+            TestFiles.Contents=data;
+            var dir=Path.Combine(UnityEngine.Application.persistentDataPath,"Temp","Replay","66005");
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir,"66005"),new byte[]{77});
+            var replay=GameLogicManager.inst.replay;
+            int requests=replay.requests, shows=replay.shows;
+            var sent=UnityWebRequest.sent;
+            int n=sent.Count, oldSize=c.Config.size;
+            bool oldMap=c.Config.showMap,oldOnline=c.Config.onlineMap;
+            c.Config.showMap=true;c.Config.onlineMap=false;c.Config.size=4;c.OnConfigChanged();
+            GTextField Map(int row)=>(GTextField)Named("SavedMap"+row);
+            GTextField Part(int row,int i)=>(GTextField)Named("SavedWatch"+row).children[i];
+            void WaitFor(System.Func<bool> ready,string name){
+                for(int i=0;i<1500 && !ready();i++){c.OnUpdate();System.Threading.Thread.Sleep(1);}
+                Verify(ready(),name);
+            }
+            UnityWebRequest Next(string id){
+                int expected=++n;
+                WaitFor(()=>sent.Count>=expected,"visible bookmark read "+id);
+                var req=sent[expected-1];
+                Verify(sent.Count==expected && req.url.EndsWith("/"+id) && req.range=="bytes=0-32767","range and visible ID");
+                return req;
+            }
+            void Paste(string code){UnityEngine.TextEditor.sample=code;Click("PasteCode");}
+            byte[] pve={3,235,0,0,0,4,4,4,0x40,1};
+            byte[] pvp={3,235,0,0,0,4,1,4,0x40,2};
+            GuiR();
+            WaitFor(()=>Map(0).visible,"local PVE map on first page");
+            Verify(Map(0).text=="异变图书馆 · 普通" && !Map(0).touchable && Map(0).autoSize==AutoSizeType.Shrink &&
+                Part(0,1).text.EndsWith("…") && Part(0,1).x+Part(0,1).width<Map(0).x &&
+                Map(0).x+Map(0).width<Part(0,3).x && Map(0).y==Part(0,1).y && Part(0,2).text=="66005" &&
+                Part(1,2).text=="0099302" && Bookmarks.Open().Note(0)==longNote,
+                "two-line layout keeps code and controls clear and never trims saved data");
+            Frames();
+            Verify(!Map(1).visible && Part(1,1).width==386 && sent.Count==n,"offline misses leave the full note width");
+            c.Config.onlineMap=true;c.OnConfigChanged();
+            var a=Next("0099302");
+            Paste("0099302");Frames();
+            Verify(sent.Count==n && !a.aborted,"same input and bookmark share a request");
+            Paste("99309");
+            var manual=Next("99309");
+            Verify(!a.aborted && !a.disposed,"changing the input retains the visible row request");
+            manual.Finish(pvp);a.Finish(pve);Frames();
+            Verify(Map(1).text=="森秋幻境 · 极限" && ((GTextField)Named("CodeHint")).text=="对战地图",
+                "parallel row and input results are routed by code");
+            var b=Next("99303");b.Finish(pvp);Frames();
+            Verify(Map(2).text=="对战地图" && !Map(3).visible,"no invented difficulty for PVP");
+            var old=Next("99304");
+            Click("NextPage");
+            Verify(old.aborted && old.disposed && Named("SavedWatch1")==null && Part(0,2).text=="99305",
+                "paging releases previous rows and cancels the only remaining request");
+            old.Finish(pve);
+            var last=Next("99305");last.Finish(pve,404);Frames();
+            Verify(!Map(0).visible && Part(0,1).text=="第五场" && Part(0,1).width==386 &&
+                TestFiles.Contents==data && replay.requests==requests && replay.shows==shows,
+                "no stale caption, no autoplay or changes to a missing bookmark");
+            Click("PrevPage");
+            Verify(Map(0).visible && Map(1).visible && Map(2).visible,"restored rows use cache immediately");
+            var toggle=Next("99304");
+            c.Config.showMap=false;c.OnConfigChanged();
+            Verify(toggle.aborted && !Map(0).visible && Part(0,1).text==longNote && Part(0,1).width==386,
+                "hot disable cancels queries and restores notes");
+            c.Config.showMap=true;c.OnConfigChanged();
+            var edit=Next("99304");
+            Click("SavedEdit0");
+            Verify(edit.aborted && GTextInput.last.text==longNote,"edit keeps original note and stops reads");
+            Click("CancelNote");
+            var play=Next("99304");
+            Click("SavedWatch3");
+            Verify(play.aborted && play.disposed && replay.requests==requests+1 && replay.last=="99304",
+                "click starts a single replay without waiting for its map");
+            Click("Close");replay.fetch.status.IsCompleted=true;Frames();
+            File.Delete(Path.Combine(dir,"66005"));Directory.Delete(dir);
+            TestFiles.Contents=prior;UnityEngine.TextEditor.sample=clipboard;
+            c.Config.showMap=oldMap;c.Config.onlineMap=oldOnline;c.Config.size=oldSize;c.OnConfigChanged();Frames();
+        }
+
+        static void OtherReplayCases(){
+            var prior=profile.contentPane;
+            var win=new UI.UIAccountInfoWindow();
+            profile.contentPane=win;
+            var game=GameLogicManager.inst;
+            long oldSelf=game.account.selfId;
+            int requests=game.replay.requests;
+            int web=UnityWebRequest.sent.Count;
+            bool map=c.Config.showMap;
+            c.Config.showMap=false;c.OnConfigChanged();
+            game.account.selfId=901000;
+            var main=win.com_Main;
+            var detail=main.com_Fight;
+            var list=main.list_FightData;
+            main.dataType.selectedIndex=2;
+            main.showFight.selectedIndex=1;
+            detail.btn_ReplayPlay.visible=true;
+            var labels=new[]{detail.com_FirstLabel=new UI.UIAccountInfo_Button_RankInfo(),
+                detail.com_SecondLabel=new UI.UIAccountInfo_Button_RankInfo(),
+                detail.com_ThirdLabel=new UI.UIAccountInfo_Button_RankInfo(),
+                detail.com_ForthLabel=new UI.UIAccountInfo_Button_RankInfo()};
+            foreach(var label in labels){
+                detail.AddChild(label);
+                label.GameMode.selectedIndex=label.PVEResult.selectedIndex=1;
+            }
+            UI.UIAccount_Button_FightData Row(string code,long first,int rank,int mode=4){
+                var row=new UI.UIAccount_Button_FightData();
+                row.Record=new BattleShortRecord(code,mode,82016,3);
+                row.Record.Settlement(first,rank);
+                row.txt_HeroName.text="";
+                row.txt_Rank.text=mode==4 ? "LOSE" : "0";
+                row.status.selectedIndex=1;
+                list.AddChild(row);
+                return row;
+            }
+            var winRow=Row("77031",990000,1);
+            var loss=Row("77032",990000,2);
+            var own=Row("77033",901000,0);
+            var pvp=Row("77034",990000,1,1);
+            var missing=Row("77035",990000,0);
+            var real=Row("77036",901000,1);
+            real.Record.HeroId=7;real.Record.Rank=1;real.status.selectedIndex=0;
+            real.txt_HeroName.text="艾玛";real.txt_Rank.text="WIN";
+            detail.txt_ReplayId.text=winRow.Record.ReplayId;Frames();
+            Verify(winRow.status.selectedIndex==0 && winRow.txt_Rank.text=="WIN" &&
+                winRow.txt_HeroName.text=="他人对局","spectated victory replaces disconnect icon and empty hero");
+            foreach(var label in labels)Verify(label.PVEResult.selectedIndex==0,"native WIN on each co-op player");
+            Verify(winRow.Record.Rank==0 && winRow.Record.HeroId==0,"never change the cached summary");
+            Verify(loss.status.selectedIndex==0 && loss.txt_Rank.text=="LOSE" &&
+                loss.txt_HeroName.text=="他人对局","actual defeat remains a defeat");
+            Verify(own.status.selectedIndex==1 && own.txt_HeroName.text=="" &&
+                real.txt_HeroName.text=="艾玛" && real.txt_Rank.text=="WIN","own disconnect and victory left alone");
+            Verify(pvp.txt_Rank.text=="—" && pvp.txt_HeroName.text=="他人对局" && missing.txt_Rank.text=="—",
+                "no false victory for competitive or unranked replays");
+            winRow.Record=real.Record;winRow.txt_Rank.text="WIN";winRow.txt_HeroName.text="艾玛";
+            c.OnUpdate();
+            Verify(winRow.txt_HeroName.text=="艾玛" && winRow.status.selectedIndex==0 &&
+                labels[0].PVEResult.selectedIndex==0,"recycled row leaves the selected card intact");
+            detail.txt_ReplayId.text=loss.Record.ReplayId;
+            foreach(var label in labels)label.PVEResult.selectedIndex=1;
+            c.OnUpdate();
+            Verify(labels[0].PVEResult.selectedIndex==1,"no previous WIN after selection changes");
+            var second=Row("77037",990000,1);
+            detail.txt_ReplayId.text=second.Record.ReplayId;c.OnUpdate();
+            Verify(labels[3].PVEResult.selectedIndex==0,"another win after a defeat");
+            main.dataType.selectedIndex=1;c.OnUpdate();
+            Verify(second.status.selectedIndex==1 && second.txt_HeroName.text=="" && second.txt_Rank.text=="LOSE" &&
+                labels[3].PVEResult.selectedIndex==1,"restore original native display outside local replays");
+            Verify(game.replay.requests==requests && UnityWebRequest.sent.Count==web,"result display needs no requests");
+            game.account.selfId=oldSelf;profile.contentPane=prior;
+            c.Config.showMap=map;c.OnConfigChanged();Frames();
+        }
         static void RecordMapCases(){
             var prior=profile.contentPane;
             var win=new UI.UIAccountInfoWindow();
@@ -37,7 +309,7 @@ namespace ReplayByCodeMod.Tests {
             Verify(pve.txt_MapMode.text=="森秋幻境 · 疯狂" && easy.txt_MapMode.text=="异变图书馆 · 普通","PVE localized difficulty including zero");
             Verify(pvp.txt_MapMode.text=="礼物大作战" && pvp.txt_MapMode.autoSize==AutoSizeType.None,"keep native PVP labels");
             Verify(old.txt_MapMode.text=="合作挑战" && Note()==null,"unknown map falls back, no selection");
-            Verify(pve.numChildren==1 && pve.txt_MapMode.autoSize==AutoSizeType.Shrink &&
+            Verify(pve.numChildren==3 && pve.txt_MapMode.autoSize==AutoSizeType.Shrink &&
                 pve.txt_MapMode.width==190 && pve.txt_MapMode.singleLine,"reuse native field without changing row dimensions");
             main.showFight.selectedIndex=1;
             card.txt_ReplayId.text="66001";

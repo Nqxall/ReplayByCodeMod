@@ -10,6 +10,157 @@ namespace ReplayByCodeMod
 
     public sealed partial class ReplayController
     {
+        // The game looks up the viewer's rank and hero when building a local
+        // replay summary. Both default to zero for a spectator. Verify absence
+        // in the actual roster before replacing the game's disconnect status.
+        private static string OtherReplayResult(long viewer, string code, party.protocol.GameFinishS2C finish,
+                                                party.protocol.ReplaySnapshotS2C snapshot)
+        {
+            var players = snapshot?.Room?.Players;
+            int rank;
+            if (viewer <= 0 || finish == null || finish.ReplayId != code || players == null || players.Count == 0 ||
+                finish.Rank.TryGetValue(viewer, out rank)) return null;
+            bool win = false, loss = false;
+            for (int i = 0; i < players.Count; ++i)
+            {
+                var player = players[i];
+                if (player.Id == viewer) return null;
+                if (!finish.Rank.TryGetValue(player.Id, out rank) || rank <= 0) continue;
+                if (rank == 1) win = true;
+                else loss = true;
+            }
+            // No personal placement for a spectator in PVP. Do not invent a
+            // team result when the settlement is incomplete or inconsistent.
+            if (!MapSummary.IsPve(finish.MapType) || win == loss) return "—";
+            return win ? "WIN" : "LOSE";
+        }
+
+        private sealed class ReplayResultRow
+        {
+            internal FightRow Row;
+            internal BattleShortRecord Record;
+            internal string Code, Result, OriginalRank, OriginalHero;
+            internal int Status;
+            internal bool Seen;
+
+            internal void Apply()
+            {
+                if (Row.status.selectedIndex != 0) Row.status.selectedIndex = 0;
+                if (Row.txt_Rank.text != Result) Row.txt_Rank.text = Result;
+                if (Row.txt_HeroName.text != "他人对局") Row.txt_HeroName.text = "他人对局";
+            }
+
+            internal void Restore()
+            {
+                // Refresh() owns a recycled row's new text and selection.
+                if (Row.isDisposed || Row.Record != Record || Record.ReplayId != Code) return;
+                if (Row.status.selectedIndex == 0) Row.status.selectedIndex = Status;
+                if (Row.txt_Rank.text == Result) Row.txt_Rank.text = OriginalRank;
+                if (Row.txt_HeroName.text == "他人对局") Row.txt_HeroName.text = OriginalHero;
+            }
+        }
+
+        private readonly List<ReplayResultRow> replayRows = new List<ReplayResultRow>();
+        private readonly Dictionary<string, string> replayResults = new Dictionary<string, string>();
+        private long replayViewer;
+        private FightCard winningCard;
+        private string winningCode;
+        private bool warnedResult;
+
+        private static void SetCardResult(FightCard card, int result)
+        {
+            SetPlayerResult(card.com_FirstLabel, result);
+            SetPlayerResult(card.com_SecondLabel, result);
+            SetPlayerResult(card.com_ThirdLabel, result);
+            SetPlayerResult(card.com_ForthLabel, result);
+        }
+
+        private static void SetPlayerResult(UI.UIAccountInfo_Button_RankInfo row, int result)
+        {
+            if (row == null || row.isDisposed || row.PVEResult == null || row.GameMode?.selectedIndex != 1) return;
+            if (row.PVEResult.selectedIndex != result) row.PVEResult.selectedIndex = result;
+        }
+
+        private void ReleaseReplayResults(bool all)
+        {
+            for (int i = replayRows.Count - 1; i >= 0; --i)
+            {
+                if (!all && replayRows[i].Seen) continue;
+                replayRows[i].Restore();
+                replayRows.RemoveAt(i);
+            }
+            if (!all) return;
+            if (winningCard != null && !winningCard.isDisposed && winningCard.txt_ReplayId.text == winningCode)
+                SetCardResult(winningCard, 1);
+            winningCard = null;
+            winningCode = null;
+            replayResults.Clear();
+            replayViewer = 0;
+        }
+
+        private void SyncReplayResults(UI.UIAccountInfoWindow window)
+        {
+            try
+            {
+                var main = window?.com_Main;
+                var list = main?.list_FightData;
+                long viewer = Drawn(main) && main.dataType?.selectedIndex == 2 && Drawn(list)
+                    ? CurrentGame()?.account?.GetPlayerID() ?? 0 : 0;
+                if (viewer != replayViewer) ReleaseReplayResults(true);
+                if (viewer <= 0) return;
+                replayViewer = viewer;
+                foreach (var binding in replayRows) binding.Seen = false;
+                for (int i = 0; i < list.numChildren; ++i)
+                {
+                    var row = list.GetChildAt(i) as FightRow;
+                    var record = row?.Record;
+                    if (record == null || record.Type != BattleShortRecordType.Replay || record.Rank != 0 ||
+                        record.HeroId != 0 || !Drawn(row) || string.IsNullOrEmpty(record.ReplayId)) continue;
+                    string code = record.ReplayId, result;
+                    if (!replayResults.TryGetValue(code, out result))
+                    {
+                        result = OtherReplayResult(viewer, code, MapSource.Finish?.GetValue(record) as party.protocol.GameFinishS2C,
+                            MapSource.Snapshot?.GetValue(record) as party.protocol.ReplaySnapshotS2C);
+                        replayResults[code] = result;
+                    }
+                    if (result == null) continue;
+                    ReplayResultRow current = null;
+                    foreach (var item in replayRows)
+                        if (item.Row == row && item.Record == record && item.Code == code) { current = item; break; }
+                    if (current == null)
+                    {
+                        current = new ReplayResultRow { Row = row, Record = record, Code = code, Result = result,
+                            OriginalRank = row.txt_Rank.text, OriginalHero = row.txt_HeroName.text, Status = row.status.selectedIndex };
+                        replayRows.Add(current);
+                    }
+                    current.Seen = true;
+                    current.Apply();
+                }
+                ReleaseReplayResults(false);
+                bool busy;
+                var detail = VisibleFight(window, out busy);
+                if (busy) return;
+                string selected = detail?.txt_ReplayId?.text, outcome;
+                if (selected != null && replayResults.TryGetValue(selected, out outcome) && outcome == "WIN")
+                {
+                    winningCard = detail;
+                    winningCode = selected;
+                    SetCardResult(detail, 0);
+                }
+                else
+                {
+                    winningCard = null;
+                    winningCode = null;
+                }
+            }
+            catch (Exception e)
+            {
+                if (!warnedResult) Log.Warn("读取本地回放胜负失败：" + e.GetType().Name);
+                warnedResult = true;
+                ReleaseReplayResults(true);
+            }
+        }
+
         // Only borrow the native mode text. The list owns its pool, itemRenderer,
         // selection, animations, hit area, ranking and character labels.
         private sealed class ModeLabel

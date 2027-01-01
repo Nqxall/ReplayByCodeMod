@@ -22,6 +22,8 @@ namespace ReplayByCodeMod
                 "rankData", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
             internal static readonly FieldInfo Career = typeof(UI.AccountInfoWindow).GetField(
                 "playerCareer", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            internal static readonly FieldInfo CoverName = typeof(RecordRank).GetField(
+                "coverName", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         }
 
         private sealed class RecordUidLine
@@ -35,7 +37,7 @@ namespace ReplayByCodeMod
             internal readonly UI.AccountInfoWindow Window;
             internal long Id { get; private set; }
             internal RecordRank Record { get; private set; }
-            internal bool Active { get { return Record != null && Drawn(row) && Drawn(copy); } }
+            internal bool Active { get { return Record?.data != null && Record.data.PlayerId == Id && Drawn(row) && Drawn(copy); } }
 
             internal RecordUidLine(ReplayController owner, UI.AccountInfoWindow window, RankRow row)
             {
@@ -197,14 +199,24 @@ namespace ReplayByCodeMod
             SyncRecordUid(3, account, detail.com_ForthLabel, rows);
         }
 
+        // RendererRand and its click handler use the same rankData index. The
+        // rendered nickname can be older than data.Name or have extra markup.
+        // Check for a hidden identity, never require two public names to match.
+        private static bool CanDisplayRank(RecordRank record, string displayed)
+        {
+            var data = record?.data;
+            if (data == null || data.PlayerId <= 100000 || string.IsNullOrWhiteSpace(data.Name) ||
+                string.IsNullOrWhiteSpace(displayed)) return false;
+            if (displayed == data.Name) return true;
+            return displayed != "匿名" && displayed != "匿名玩家" &&
+                   displayed != (RankSource.CoverName?.GetValue(record) as string);
+        }
+
         private void SyncRecordUid(int index, UI.AccountInfoWindow account, RankRow row, List<RecordRank> rows)
         {
-            var data = rows != null && index < rows.Count ? rows[index]?.data : null;
-            // Mirror the game's human player threshold. The name is only a guard
-            // against a stale binding, never the key used to identify a player.
-            if (data == null || data.PlayerId <= 100000 || !Drawn(row) ||
-                !Drawn(row.txt_PlayerNick) || !Drawn(row.txt_HeroNick) ||
-                string.IsNullOrEmpty(data.Name) || row.txt_PlayerNick.text != data.Name)
+            var record = rows != null && index < rows.Count ? rows[index] : null;
+            if (!Drawn(row) || !Drawn(row.txt_PlayerNick) || !Drawn(row.txt_HeroNick) ||
+                !CanDisplayRank(record, row.txt_PlayerNick.text))
             {
                 RemoveRecordUid(index);
                 return;
@@ -215,7 +227,7 @@ namespace ReplayByCodeMod
                 RemoveRecordUid(index);
                 recordUids[index] = line = new RecordUidLine(this, account, row);
             }
-            line.Show(rows[index]);
+            line.Show(record);
         }
     }
 }

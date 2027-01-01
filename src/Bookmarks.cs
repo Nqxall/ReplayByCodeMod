@@ -23,18 +23,21 @@ namespace ReplayByCodeMod
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static string LegacyBookmarks() { return PlayerPrefs.GetString(Key, Empty); }
 
-        internal static Bookmarks Open()
+        internal static Bookmarks Open(bool readOnly = false)
         {
             var list = new Bookmarks();
             string path = list.path;
             // Recover a previous snapshot after an interrupted rename. Never
             // replace a present file, even if its contents are malformed.
             if (!File.Exists(path) && File.Exists(path + ".previous"))
-                File.Move(path + ".previous", path);
+            {
+                if (readOnly) path += ".previous";
+                else File.Move(path + ".previous", path);
+            }
             bool legacy = !File.Exists(path);
             list.snapshot = legacy ? LegacyBookmarks() : File.ReadAllText(path);
             if (!list.ParseSnapshot()) return null;
-            if (legacy && list.snapshot != Empty) list.WriteSnapshot(list.snapshot, false);
+            if (!readOnly && legacy && list.snapshot != Empty) list.WriteSnapshot(list.snapshot, false);
             return list;
         }
 

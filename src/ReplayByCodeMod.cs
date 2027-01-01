@@ -14,7 +14,7 @@ using UnityEngine.SceneManagement;
 using Account = UI.AccountInfoWindow;
 using LoadResult = System.ValueTuple<byte[], GameLogic.ReplayLogic.ReplayLoadStatus>;
 
-[assembly: ModManifest("回放功能增强", "0.2.3", "Nyxal",
+[assembly: ModManifest("回放功能增强", "0.3.0", "Nyxal",
     "用对局码或战绩打开回放，查看手牌和合作挑战的地图与难度。支持复制 UID、查看玩家资料、备注收藏、独立备份和跨版本试播。",
     Permissions = ModPermission.ReadGameState |
                   ModPermission.Input | ModPermission.UI | ModPermission.FileSystem | ModPermission.Network,
@@ -39,15 +39,15 @@ namespace ReplayByCodeMod
             cfg.SetDefault("ShowReplayHands", true, ConfigDoc.Of("在回放中显示所有角色的手牌。点击角色列表下方的手牌开关会记住选择。"));
             cfg.SetDefault("ReplayHandRows", 2, ConfigDoc.Of("回放手牌排布。2 为双排，1 为单排，0 为停用手牌和开关。"));
             cfg.SetDefault("ShowRecordUid", true, ConfigDoc.Of("点战绩中的 UID 复制数字。举报和拉黑出现后，再点同一行的其他位置查看资料。匿名模式下停用。"));
-            cfg.SetDefault("ShowRecordMap", true, ConfigDoc.Of("在对局、回放列表和详情显示合作挑战的地图与难度。仅在本地缓存最近 512 场 PVE 的对局码与地图信息。"));
-            cfg.SetDefault("OnlineRecordMap", true, ConfigDoc.Of("打开个人信息时预读最近 8 条战绩中的合作挑战，滚动时补充可见记录。本地缺少数据时向游戏官方回放服请求开局片段。关闭后只读本地。"));
+            cfg.SetDefault("ShowRecordMap", true, ConfigDoc.Of("在输入框下方和已保存列表显示地图，合作挑战同时显示难度。战绩列表和详情只补充合作挑战。本地保存最近 512 场 PVE 的对局码与地图信息。"));
+            cfg.SetDefault("OnlineRecordMap", true, ConfigDoc.Of("输入对局码、查看当前页收藏或浏览个人战绩时，本地缺少地图信息就向游戏官方回放服请求开局片段。关闭后只读本地。"));
         }
     }
 
     public sealed partial class ReplayController : ModBase
     {
         public override string Name { get { return "回放功能增强"; } }
-        public override string Version { get { return "0.2.3"; } }
+        public override string Version { get { return "0.3.0"; } }
         public override string Author { get { return "Nyxal"; } }
         public override string Description { get { return "用对局码或战绩打开回放，查看各角色的手牌。在战绩中复制 UID、查看玩家资料。支持备注收藏、独立备份和跨版本试播。"; } }
 
@@ -256,7 +256,12 @@ namespace ReplayByCodeMod
                 if (CanInteract()) action();
                 return;
             }
-            if (!submit) return;
+            if (!submit)
+            {
+                UpdateEntryPreview();
+                UpdateSavedMaps();
+                return;
+            }
             submit = false;
             if (!CanInteract())
             {
@@ -269,6 +274,7 @@ namespace ReplayByCodeMod
 
         private void BeginLoad(string code, bool saveFile = false, bool localOnly = false, EventCallback0 back = null)
         {
+            CancelEntryPreview(true);
             if (code == null) { Feedback("请输入完整的纯数字对局码。", true); return; }
             var replay = ReadyReplay(out var blocked);
             if (replay == null)
@@ -806,6 +812,7 @@ namespace ReplayByCodeMod
 
         private void RemoveLauncher()
         {
+            WatchProfileStage(null);
             var old = launcher;
             launcher = null;
             launcherTitle = null;
@@ -832,6 +839,7 @@ namespace ReplayByCodeMod
             float width = content.width > 0f ? content.width : GRoot.inst.width;
             float x = Math.Max(0f, (width - launcher.width) * 0.5f);
             if (launcher.x != x) launcher.SetXY(x, launcher.y);
+            WatchProfileStage(stage);
         }
 
         private void CheckEntry(bool key)
@@ -854,6 +862,7 @@ namespace ReplayByCodeMod
             if (!openRequested || detailClick)
             {
                 if (showRecordMap) SyncRecordMaps(account, content as UI.UIAccountInfoWindow);
+                SyncReplayResults(content as UI.UIAccountInfoWindow);
                 try { SyncActions(account, content); }
                 catch (Exception e)
                 {
@@ -925,11 +934,12 @@ namespace ReplayByCodeMod
 
         private void Feedback(string message, bool error)
         {
+            CancelEntryPreview();
             hint.color = error ? Ink(0xFFB59C) : Ink(0xCFDAEE);
             hint.text = message;
         }
 
-        private void Open(Account account, UI.HomePanel lobby, string selectedCode = null, bool save = false)
+        private void Open(Account account, UI.HomePanel lobby, string selectedCode = null)
         {
             var target = account != null ? ProfileContent(account) : lobby.UIObject;
             if (account != null && !ProfileInteractive(target)) return;
@@ -967,15 +977,14 @@ namespace ReplayByCodeMod
                 saved = null;
                 Log.Warn("无法读取本机对局码列表：" + e.GetType().Name);
             }
-            if (save && saved != null) ShowNote(selectedCode, true);
-            else ShowMain(selectedCode, selectedCode == null && !savingFile);
+            ShowMain(selectedCode, selectedCode == null && !savingFile);
             if (savingFile)
             {
                 Busy(true);
                 playText.text = "保存中…";
                 Feedback("正在下载并备份，关闭面板后仍会继续。", false);
             }
-            else if (lastSaveNotice != null && !save && selectedCode == null)
+            else if (lastSaveNotice != null && selectedCode == null)
             {
                 Feedback(lastSaveNotice, lastSaveError);
                 lastSaveNotice = null;
@@ -1057,10 +1066,13 @@ namespace ReplayByCodeMod
 
         private void HidePanel()
         {
+            ClearPanelPreviews();
             GComponent old = panel;
             panel = pane = host = menu = null;
             menuAction = null;
             refreshList = null;
+            if (old != null) RefreshBookmark(saved);
+            if (old != null && guest != null) guest.Dirty = true;
             saved = null;
             if (backdrop != null && !backdrop.isDisposed) backdrop.onClick.Remove(OnBackdropClick);
             backdrop = null;
@@ -1103,6 +1115,7 @@ namespace ReplayByCodeMod
             ClearReplayHands();
             ClearRecordUids();
             ClearMapLabels();
+            ReleaseReplayResults(true);
             try
             {
                 if (phase == Phase.Loading) Discard<LoadResult>(load);

@@ -4,6 +4,8 @@ using FairyGUI;
 
 namespace ReplayByCodeMod
 {
+    using System.Collections.Generic;
+
     public sealed partial class ReplayController
     {
         private int PageSize = 4;
@@ -13,6 +15,11 @@ namespace ReplayByCodeMod
         private GComponent menu;
         private EventCallback0 menuAction;
         private GTextField entryPrompt;
+        private string previewCode;
+        private long previewAfter;
+        private readonly List<SavedMapRow> savedMaps = new List<SavedMapRow>();
+        private bool savedMapsPending;
+        private string EntryHelp { get { return saved == null || saved.Count == 0 ? "输入或粘贴对局码，再点「打开回放」。" : Help; } }
 
         // Event handlers only queue work. Swap forms after the current input
         // event has finished propagating and the host is still in front.
@@ -24,6 +31,7 @@ namespace ReplayByCodeMod
 
         private void Form(string title, int height)
         {
+            ClearPanelPreviews();
             if (pane != null && !pane.isDisposed)
             {
                 pane.RemoveFromParent();
@@ -99,7 +107,8 @@ namespace ReplayByCodeMod
             Form("回放功能增强", count == 0 ? 382 : 346 + 76 * Math.Min(count, PageSize));
             refreshList = delegate { ShowMain(input.text, false); };
             EntryBox(78, "输入对局码", code, 128, 27, QueuePlay, 456);
-            hint = Label(pane, 32, 139, 588, 48, count == 0 ? "输入或粘贴对局码，再点「打开回放」。" : Help, 18, 0xCFDAEE, false, false);
+            hint = Label(pane, 32, 139, 588, 48, EntryHelp, 18, 0xCFDAEE, false, false);
+            hint.name = "CodeHint";
             hint.singleLine = false;
             menu = new GComponent();
             menu.name = "SavedReplays";
@@ -121,7 +130,7 @@ namespace ReplayByCodeMod
             if (count == 0)
             {
                 string empty = saved == null ? "读取失败，原有记录未改动。仍可手动查看回放。" :
-                                             "在对局详情点「保存」，就能在这里找到它。";
+                                             "在战绩或回放详情里点对局码左侧的书签，就能收藏这局。";
                 Label(menu, 32, 315, 588, 41, empty, 19, saved == null ? 0xFFB59C : 0xAEC1E0, false, false);
             }
             else
@@ -145,7 +154,107 @@ namespace ReplayByCodeMod
             play = Button(pane, 32 + actionWidth + 12, 190, actionWidth, "打开回放", 0x66E0C3, 0x102E34,
                           QueuePlay, out playText, 52, 22);
             play.name = "OpenReplay";
+            input.onChanged.Add(EntryCodeChanged);
+            if (!String.IsNullOrEmpty(code)) EntryCodeChanged();
+            RefreshSavedMaps();
             if (focus) FocusInput();
+        }
+
+        // Only the main form subscribes. Keyboard / IME edits can arrive one
+        // digit at a time, whereas the Paste button already has a whole code.
+        private void EntryCodeChanged()
+        {
+            if (play == null || input == null || input.isDisposed || !input.editable) return;
+            QueueEntryPreview(false);
+        }
+
+        private void QueueEntryPreview(bool pasted)
+        {
+            string code = showRecordMap ? Rules.Parse(input.text) : null;
+            if (code != null && previewCode == code)
+            {
+                // FairyGUI can also report the programmatic paste as an edit.
+                if (pasted) previewAfter = 0;
+                return;
+            }
+            CancelEntryPreview();
+            hint.color = Ink(0xCFDAEE);
+            hint.text = pasted ? "已粘贴对局码，可打开回放或保存。" : EntryHelp;
+            previewCode = code;
+            if (previewCode == null) return;
+            previewAfter = pasted ? 0 : DateTime.UtcNow.AddMilliseconds(400).Ticks;
+            if (pasted) UpdateEntryPreview();
+        }
+
+        private void ClearPanelPreviews()
+        {
+            CancelEntryPreview(true);
+            savedMaps.Clear();
+            savedMapsPending = false;
+        }
+
+        private void CancelEntryPreview(bool includeSaved = false)
+        {
+            string code = previewCode;
+            previewCode = null;
+            if (!includeSaved)
+            {
+                if (code == null) return;
+                foreach (var row in savedMaps)
+                    if (row.Pending && row.Code == code) return;
+            }
+            // Profile requests have a known mode and belong to the underlying list.
+            for (int i = openings.Count - 1; i >= 0; --i)
+            {
+                var item = openings[i];
+                if (item.Mode != MapSummary.UnknownMode || (!includeSaved && item.Code != code)) continue;
+                openings.RemoveAt(i);
+                item.Close();
+            }
+        }
+
+        // The input and visible bookmarks share one file reader, cache and
+        // request per code. A completed lookup may have no usable caption.
+        private bool FinishMapPreview(string code, bool savedRow, out string caption)
+        {
+            caption = null;
+            if (probe != null && probe.Code == code) return false;
+            foreach (var work in openings) if (work.Code == code) return false;
+            try
+            {
+                var info = LookupMap(code, null, true);
+                if (info != null)
+                {
+                    caption = MapCaption(info);
+                    return true;
+                }
+                if (!mapMisses.ContainsKey(code) || (probe != null && probe.Code == code)) return false;
+                if (!onlineRecordMap) return true;
+                // Leave one of the two slots free for the user's next paste.
+                if ((savedRow && openings.Count != 0) || !CanInteract()) return false;
+                return !RequestOpening(code, MapSummary.UnknownMode);
+            }
+            catch (Exception e) { MapWarning(e); return true; }
+        }
+
+        private void UpdateEntryPreview()
+        {
+            string code = previewCode;
+            if (code == null || DateTime.UtcNow.Ticks < previewAfter) return;
+            if (!FinishMapPreview(code, false, out var title))
+            {
+                const string pending = "正在查询地图…";
+                if (hint.text != pending) hint.text = pending;
+                return;
+            }
+            if (Rules.Parse(input.text) != code) { EntryCodeChanged(); return; }
+            if (String.IsNullOrWhiteSpace(title))
+                Feedback(onlineRecordMap ? "暂未查到地图信息，仍可尝试打开回放。" : "本地没有地图信息，仍可尝试打开回放。", false);
+            else
+            {
+                Feedback(title, false);
+                hint.color = Ink(0x77E5CF);
+            }
         }
 
         // Use the same Unity IMGUI paste path that FairyGUI uses for Ctrl+V.
@@ -175,21 +284,21 @@ namespace ReplayByCodeMod
             }
             input.text = code;
             RefreshEntryPrompt();
-            Feedback("已粘贴对局码，可打开回放或保存。", false);
+            QueueEntryPreview(true);
         }
 
         private void SaveInput()
         {
             string code = Rules.Parse(input.text);
             if (code == null) { Feedback("请先输入纯数字对局码。", true); return; }
-            if (saved != null) ShowNote(code, false);
+            if (saved != null) ShowNote(code);
         }
 
-        private static string ShortNote(string note)
+        private static string ShortNote(string note, int limit = 16)
         {
             if (string.IsNullOrEmpty(note)) return "无备注";
-            if (note.Length <= 16) return note;
-            int take = char.IsHighSurrogate(note[15]) ? 15 : 16;
+            if (note.Length <= limit) return note;
+            int take = char.IsHighSurrogate(note[limit - 1]) ? limit - 1 : limit;
             return note.Substring(0, take) + "…";
         }
 
@@ -208,7 +317,7 @@ namespace ReplayByCodeMod
             }
         }
 
-        private void ShowLocal(System.Collections.Generic.List<string> codes, int page, string original)
+        private void ShowLocal(List<string> codes, int page, string original)
         {
             int pages = Math.Max(1, (codes.Count + PageSize - 1) / PageSize);
             page = Math.Max(0, Math.Min(page, pages - 1));
@@ -242,6 +351,55 @@ namespace ReplayByCodeMod
                        delegate { QueueMenu(delegate { ShowLocal(codes, page + 1, original); }); }, out label, 52, 19).name = "NextLocal";
         }
 
+        private sealed class SavedMapRow
+        {
+            internal string Code, Title;
+            internal GTextField Note, Map;
+            internal bool Pending;
+
+            internal void Display(string caption)
+            {
+                bool hasMap = !String.IsNullOrWhiteSpace(caption);
+                Map.visible = hasMap;
+                Map.text = hasMap ? caption : "";
+                // Measure at full width before FairyGUI shrinks a long note.
+                Note.SetSize(386, 32);
+                Note.text = Title;
+                if (!hasMap) return;
+                if (Note.textWidth > 176) Note.text = ShortNote(Title, 8);
+                Note.SetSize(176, 32);
+            }
+        }
+
+        private void RefreshSavedMaps()
+        {
+            savedMapsPending = false;
+            if (savedMaps.Count == 0) return;
+            if (showRecordMap) LoadMapHistory();
+            foreach (var row in savedMaps)
+            {
+                row.Pending = showRecordMap && !mapSummaries.ContainsKey(row.Code);
+                savedMapsPending |= row.Pending;
+                row.Display(showRecordMap && !row.Pending ? MapCaption(mapSummaries[row.Code]) : null);
+            }
+        }
+
+        private void UpdateSavedMaps()
+        {
+            if (!savedMapsPending) return;
+            savedMapsPending = false;
+            foreach (var row in savedMaps)
+            {
+                if (!row.Pending || row.Map.isDisposed) continue;
+                if (FinishMapPreview(row.Code, true, out var caption))
+                {
+                    row.Pending = false;
+                    if (caption != null) row.Display(caption);
+                }
+                else savedMapsPending = true;
+            }
+        }
+
         private void SavedRow(int row, string code, string note, EventCallback0 back = null)
         {
             bool localRow = back != null;
@@ -254,9 +412,17 @@ namespace ReplayByCodeMod
             menu.AddChild(watch);
             Shape(watch, 0, 0, 480, 66, 10, 0x243758);
             string title = localRow && String.IsNullOrEmpty(note) ? LocalReplays.Description(code) : ShortNote(note);
-            Label(watch, 15, 3, 386, 32, title, 20, 0xFFFFFF, false, true);
+            var heading = Label(watch, 15, 3, 386, 32, title, 20, 0xFFFFFF, false, true);
             Label(watch, 15, 33, 386, 28, code, code.Length > 25 ? 15 : 18, 0xBBCDE7, false, false);
             Label(watch, 405, 0, 70, 66, !localRow && IsLocal(code) ? "本地" : "查看", 19, 0x77E5CF, true, true);
+            if (!localRow)
+            {
+                var map = Label(watch, 203, 3, 198, 32, "", 18, 0xAFD9FF, false, false);
+                map.name = "SavedMap" + row;
+                map.align = AlignType.Right;
+                map.autoSize = heading.autoSize = AutoSizeType.Shrink;
+                savedMaps.Add(new SavedMapRow { Code = code, Title = title, Note = heading, Map = map });
+            }
             watch.onClick.Add(delegate() {
                 QueueMenu(delegate {
                     if (localRow) ShowMain(code, false);
@@ -267,10 +433,10 @@ namespace ReplayByCodeMod
             GTextField label;
             if (saved == null) return;
             Button(menu, 522, y, 98, localRow && saved.Find(code) < 0 ? "保存" : "编辑", 0x334766, 0xEDF4FF,
-                   delegate { QueueMenu(delegate { ShowNote(code, false, back); }); }, out label, 66, 19).name = "SavedEdit" + row;
+                   delegate { QueueMenu(delegate { ShowNote(code, back); }); }, out label, 66, 19).name = "SavedEdit" + row;
         }
 
-        private void ShowNote(string code, bool fromCard, EventCallback0 back = null)
+        private void ShowNote(string code, EventCallback0 back = null)
         {
             int index = saved.Find(code);
             bool existing = index >= 0;
@@ -318,8 +484,7 @@ namespace ReplayByCodeMod
                        delegate { QueueMenu(remove); }, out removeText, 55, 20).name = "DeleteNote";
             }
             EventCallback0 cancel = delegate {
-                if (fromCard) Close();
-                else if (back != null) back();
+                if (back != null) back();
                 else ShowMain(original, false);
             };
             int start = existing ? 186 : 32;
